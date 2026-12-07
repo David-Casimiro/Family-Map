@@ -269,4 +269,26 @@ button.pausado { background: var(--verde); }
 .sheet-botoes { display: flex; gap: 0.5rem; }
 .sheet-botoes button { flex: 1; }
 
+/* Lugares frequentes: Editar + Excluir lado a lado (alvo ≥ 44px). */
+.lugar-acoes { display: flex; gap: 0.5rem; flex-shrink: 0; }
+
+/* Endereço do membro (item 5): dentro do .info, cor suave, quebra de linha. */
+.endereco { font-size: 0.85rem; color: var(--texto-suave); overflow-wrap: anywhere; margin-top: 0.15rem; }
+
+/* Histórico de chegadas/saídas: mesma linha dos lugares. */
+.historico-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid #e2e8f0; }
+.historico-item:first-of-type { border-top: none; }
+.historico-item .info { flex: 1; min-width: 0; }
+.historico-item .nome { font-weight: 600; }
+.historico-item .status { font-size: 0.85rem; color: var(--texto-suave); }
+
+/* Modo "escolher lugar no mapa": mira no cursor e contorno azul no mapa. */
+#map.escolhendo-lugar { cursor: crosshair; outline: 3px solid var(--azul); outline-offset: -3px; }
+#ponto-escolhido { margin-top: 0.5rem; }
+#ponto-escolhido button { width: auto; min-height: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; }
+
+@media (prefers-color-scheme: dark) {
+  .historico-item { border-top-color: #334155; }
+}
+
 :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
