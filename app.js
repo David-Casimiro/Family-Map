@@ -374,7 +374,14 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       perfil = null;
-      mostrarTela("auth");
+      // Registra o service worker para instalar o site como app (PWA).
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((err) => console.error("SW:", err));
+  });
+}
+
+mostrarTela("auth");
       return;
     }
     const snap = await getDoc(doc(db, "users", user.uid));
