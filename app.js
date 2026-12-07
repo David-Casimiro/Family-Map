@@ -325,12 +325,21 @@ if (auth) {
         return;
       }
     }
-    await setDoc(doc(db, "users", usuario.uid), {
-      name: nome, familyCode: codigo, photoURL,
-      sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }, { merge: true });
-    compartilhando = true;
-    await entrarNoApp();
+    const btnSalvar = document.querySelector("#form-perfil button[type=\"submit\"]");
+    if (btnSalvar) { btnSalvar.disabled = true; btnSalvar.textContent = "Salvando..."; }
+    try {
+      await setDoc(doc(db, "users", usuario.uid), {
+        name: nome, familyCode: codigo, photoURL,
+        sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      }, { merge: true });
+      compartilhando = true;
+      await entrarNoApp();
+    } catch (err) {
+      console.error(err);
+      mostrarErro("Não foi possível salvar o perfil: " + (err?.message || err));
+    } finally {
+      if (btnSalvar) { btnSalvar.disabled = false; btnSalvar.textContent = "Salvar perfil e continuar"; }
+    }
   });
 
   onAuthStateChanged(auth, async (user) => {
