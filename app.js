@@ -192,6 +192,18 @@ function ouvirFamilia() {
           <div class="nome">${m.name || "Sem nome"}${m.uid === usuario.uid ? " (você)" : ""}</div>
           <div class="status">${pausado ? "Compartilhamento pausado" : tempoAtras(m.updatedAt)}</div>
         </div>`;
+      // Clicar no membro leva o mapa até a localização dele.
+      if (typeof m.lat === "number" && typeof m.lng === "number") {
+        div.style.cursor = "pointer";
+        div.title = "Ver no mapa";
+        div.addEventListener("click", () => {
+          if (mapa) {
+            mapa.setView([m.lat, m.lng], 16);
+            const mk = marcadores.get(m.uid);
+            if (mk) mk.openPopup();
+          }
+        });
+      }
       lista.appendChild(div);
     });
     // Remove marcadores de quem saiu da família.
@@ -389,11 +401,6 @@ $("btn-compartilhar").addEventListener("click", async () => {
     await updateDoc(doc(db, "users", usuario.uid), { sharing: compartilhando, updatedAt: serverTimestamp() });
   }
   toast(compartilhando ? "Compartilhamento retomado." : "Compartilhamento pausado.");
-});
-
-$("btn-centralizar").addEventListener("click", () => {
-  if (posicaoAtual && mapa) mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 16);
-  else toast("Sua posição ainda não foi obtida.");
 });
 
 $("form-lugar").addEventListener("submit", async (e) => {
