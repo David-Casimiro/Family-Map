@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Family Tracker — regras do Cloud Firestore
+// Modelo de dados:
+//   users/{uid}   -> { name, photoURL, familyCode, sharing, lat, lng, updatedAt, consentAt }
+//   places/{id}   -> { familyCode, name, lat, lng, radius }
+// Regras:
+// - Só usuário autenticado lê/escreve.
+// - Cada usuário só edita o próprio documento em users.
+// - Lugares e localizações só são visíveis para quem tem o mesmo familyCode.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function sameFamily(familyCode) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyCode == familyCode
+        && familyCode != null && familyCode != '';
+    }
+
+    // Perfil / localização de cada usuário.
+    match /users/{uid} {
+      // Ler o próprio perfil ou o de alguém da mesma família.
+      allow read: if isOwner(uid) || sameFamily(resource.data.familyCode);
+      // Criar/editar apenas o próprio documento; o familyCode não pode
+      // ser alterado por outra pessoa (só o dono do documento).
+      allow create, update: if isOwner(uid);
+      allow delete: if isOwner(uid);
+    }
+
+    // Lugares frequentes da família.
+    match /places/{placeId} {
+      allow read: if sameFamily(resource.data.familyCode);
+      allow create: if isSignedIn()
+        && request.resource.data.familyCode is string
+        && request.resource.data.familyCode != '';
+      allow update, delete: if sameFamily(resource.data.familyCode);
+    }
+  }
+}

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Family Tracker — Localização familiar em tempo real</title>
+  <meta name="description" content="Acompanhe onde sua família está, com consentimento de cada pessoa. Mapa em tempo real, lugares frequentes e pausa do compartilhamento." />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Family Tracker</h1>
+      <p>Localização familiar — só com consentimento</p>
+    </div>
+    <button id="btn-sair" class="secundario oculto" type="button">Sair</button>
+  </header>
+
+  <main>
+    <div id="banner-erro" role="alert"></div>
+
+    <!-- Autenticação -->
+    <section id="tela-auth" class="card">
+      <h2>Entrar ou criar conta</h2>
+      <p class="pequeno">Use e-mail e senha. Depois, complete seu perfil com nome, foto e o código da família.</p>
+      <form id="form-auth">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" required autocomplete="email" />
+        <label for="senha">Senha</label>
+        <input id="senha" type="password" required minlength="6" autocomplete="current-password" />
+        <button id="btn-entrar" type="submit">Entrar</button>
+        <button id="btn-cadastrar" type="button" class="secundario">Criar conta</button>
+      </form>
+      <p id="erro-auth" class="pequeno" role="alert"></p>
+    </section>
+
+    <!-- Perfil / consentimento -->
+    <section id="tela-perfil" class="card oculto">
+      <h2>Seu perfil</h2>
+      <form id="form-perfil">
+        <label for="nome">Nome</label>
+        <input id="nome" type="text" required maxlength="60" />
+        <label for="codigo-familia">Código da família</label>
+        <input id="codigo-familia" type="text" required maxlength="40" placeholder="Ex.: familia-silva" />
+        <p class="pequeno">Quem tiver o mesmo código vê sua localização no mapa — e você vê a deles.</p>
+        <label for="foto">Foto de perfil (opcional)</label>
+        <input id="foto" type="file" accept="image/*" />
+        <label class="consentimento">
+          <input id="consentimento" type="checkbox" required />
+          Eu concordo em compartilhar minha localização com a minha família e sei que posso pausar quando quiser.
+        </label>
+        <button type="submit">Salvar perfil e continuar</button>
+      </form>
+    </section>
+
+    <!-- Mapa / app -->
+    <section id="tela-app" class="oculto">
+      <div class="card">
+        <div class="acoes-linha">
+          <button id="btn-compartilhar" type="button">Pausar compartilhamento</button>
+          <button id="btn-centralizar" type="button" class="secundario">Minha posição</button>
+        </div>
+        <p id="status-localizacao" class="pequeno">Compartilhamento ativo.</p>
+      </div>
+
+      <div class="grade">
+        <div id="map" aria-label="Mapa com a localização da família"></div>
+        <div>
+          <section class="card">
+            <h2>Quem está no mapa</h2>
+            <div id="lista-membros"><p class="pequeno">Nenhum membro ainda.</p></div>
+          </section>
+
+          <section class="card">
+            <h2>Lugares frequentes</h2>
+            <form id="form-lugar">
+              <label for="nome-lugar">Nome do lugar</label>
+              <input id="nome-lugar" type="text" required maxlength="60" placeholder="Ex.: Casa, Escola, Trabalho" />
+              <label for="raio-lugar">Raio (metros)</label>
+              <input id="raio-lugar" type="number" min="50" max="2000" step="50" value="150" />
+              <button type="submit">Adicionar na minha posição atual</button>
+            </form>
+            <div id="lista-lugares"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <footer class="pequeno">
+      <p>Use apenas com consentimento claro de todos. Cada pessoa pode pausar o compartilhamento quando quiser — a localização dela some do mapa dos outros.</p>
+    </footer>
+  </main>
+
+  <div id="toast" role="status"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
