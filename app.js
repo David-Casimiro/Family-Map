@@ -8,7 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
-  collection, query, where, onSnapshot, addDoc, serverTimestamp,
+  collection, query, where, onSnapshot, addDoc, serverTimestamp, arrayUnion,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 // Foto de perfil: salva como imagem pequena (base64) no Firestore,
 // no campo photoURL do usuário — sem usar o Storage (que exige Blaze pago).
@@ -61,6 +61,8 @@ let watchId = null;
 let mapa = null;
 let marcadores = new Map(); // uid -> marker
 let circulosLugares = new Map(); // placeId -> circle
+let abaLugares = "publicados"; // "publicados" | "meus"
+let lugaresAtuais = []; // lugares visíveis na sala atual (publicados + meus privados)
 let estadoLugares = {}; // "uid|placeId" -> dentro (true/false)
 try { estadoLugares = JSON.parse(localStorage.getItem("ft-estado-lugares") || "{}"); } catch { estadoLugares = {}; }
 
@@ -84,12 +86,21 @@ function tempoAtras(ts) {
   return `há ${Math.floor(s / 3600)} h`;
 }
 
+// Texto de status de um membro: pausado mostra a última atualização.
+function statusMembro(m) {
+  if (m.sharing === false) {
+    return m.updatedAt ? `Pausado — última atualização ${tempoAtras(m.updatedAt)}` : "Compartilhamento pausado";
+  }
+  return tempoAtras(m.updatedAt);
+}
+
 // --- Telas ---
 function mostrarTela(nome) {
   $("tela-auth").classList.toggle("oculto", nome !== "auth");
   $("tela-perfil").classList.toggle("oculto", nome !== "perfil");
   $("tela-app").classList.toggle("oculto", nome !== "app");
   $("btn-sair").classList.toggle("oculto", nome === "auth");
+  $("btn-config").classList.toggle("oculto", nome !== "app");
 }
 
 // --- Mapa ---
@@ -101,14 +112,15 @@ function iniciarMapa() {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(mapa);
 }
-function marcadorDe(membro) {
-  const cor = corDe(membro.name);
+function marcadorDe(membro, pausado) {
+  // Pausado/offline: marcador cinza e translúcido, na última posição salva.
+  const cor = pausado ? "#94a3b8" : corDe(membro.name);
   const icone = L.divIcon({
     className: "",
-    html: `<div style="background:${cor};color:#fff;width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-weight:700;">${(membro.name || "?")[0].toUpperCase()}</div>`,
+    html: `<div style="background:${cor};color:#fff;width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-weight:700;${pausado ? "opacity:0.6;" : ""}">${(membro.name || "?")[0].toUpperCase()}</div>`,
     iconSize: [36, 36], iconAnchor: [18, 18],
   });
-  return L.marker([membro.lat, membro.lng], { icon: icone })
+  return L.marker([membro.lat, membro.lng], { icon: icone, opacity: pausado ? 0.6 : 1 })
     .bindPopup(`<strong>${membro.name}</strong><br>${tempoAtras(membro.updatedAt)}`);
 }
 
@@ -163,12 +175,73 @@ function pararCompartilhamento() {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
 }
 
+// --- Salas (rooms) ---
+function salaAtual() {
+  return perfil?.currentRoom || perfil?.familyCode || "";
+}
+function normalizarSala(nome) {
+  return String(nome || "").trim().toLowerCase().replace(/\s+/g, "-");
+}
+function preencherSalas() {
+  const select = $("select-sala");
+  const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
+  select.innerHTML = "";
+  salas.forEach((s) => {
+    const opt = document.createElement("option");
+    opt.value = s;
+    opt.textContent = s;
+    select.appendChild(opt);
+  });
+  select.value = salaAtual();
+}
+async function trocarSala(nova) {
+  nova = normalizarSala(nova);
+  if (!nova || nova === salaAtual()) return;
+  try {
+    await updateDoc(doc(db, "users", usuario.uid), { currentRoom: nova, familyCode: nova, updatedAt: serverTimestamp() });
+    perfil = { ...perfil, currentRoom: nova, familyCode: nova };
+    preencherSalas();
+    ouvirFamilia();
+    toast(`Sala "${nova}" aberta.`);
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível trocar de sala: " + (err?.message || err));
+  }
+}
+async function adicionarSala(nova) {
+  nova = normalizarSala(nova);
+  if (!nova) return;
+  try {
+    await updateDoc(doc(db, "users", usuario.uid), {
+      familyCodes: arrayUnion(nova), currentRoom: nova, familyCode: nova, updatedAt: serverTimestamp(),
+    });
+    perfil = {
+      ...perfil,
+      familyCodes: [...new Set([...(perfil.familyCodes || []), nova])],
+      currentRoom: nova, familyCode: nova,
+    };
+    preencherSalas();
+    ouvirFamilia();
+    toast(`Sala "${nova}" aberta.`);
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível entrar na sala: " + (err?.message || err));
+  }
+}
+
 // --- Listeners da família ---
 let pararMembros = null, pararLugares = null;
 function ouvirFamilia() {
   if (pararMembros) pararMembros();
   if (pararLugares) pararLugares();
-  const qMembros = query(collection(db, "users"), where("familyCode", "==", perfil.familyCode));
+  // Limpa marcadores e círculos da sala anterior.
+  if (mapa) {
+    for (const [, mk] of marcadores) mapa.removeLayer(mk);
+    for (const [, c] of circulosLugares) mapa.removeLayer(c);
+  }
+  marcadores.clear();
+  circulosLugares.clear();
+  const qMembros = query(collection(db, "users"), where("familyCodes", "array-contains", salaAtual()));
   pararMembros = onSnapshot(qMembros, (snap) => {
     const lista = $("lista-membros");
     lista.innerHTML = "";
@@ -176,15 +249,27 @@ function ouvirFamilia() {
     snap.forEach((d) => {
       const m = { uid: d.id, ...d.data() };
       vistos.add(m.uid);
-      // Marcador só para quem está compartilhando e tem posição.
-      if (m.sharing !== false && typeof m.lat === "number" && typeof m.lng === "number") {
+      const pausado = m.sharing === false;
+      // Marcador sempre que há posição salva, mesmo pausado ou offline:
+      // pausado fica cinza e translúcido, na última localização conhecida.
+      // Só a posição de quem está compartilhando é atualizada (e checada
+      // nos lugares); a de quem pausou fica congelada na última posição.
+      const temPosicao = typeof m.lat === "number" && typeof m.lng === "number";
+      if (temPosicao) {
         if (marcadores.has(m.uid)) {
-          marcadores.get(m.uid).setLatLng([m.lat, m.lng]);
+          const mk = marcadores.get(m.uid);
+          mk.setLatLng([m.lat, m.lng]);
+          if (mk._pausado !== pausado) {
+            mk.setIcon(marcadorDe(m, pausado).options.icon);
+            mk.setOpacity(pausado ? 0.6 : 1);
+            mk._pausado = pausado;
+          }
         } else {
-          const mk = marcadorDe(m).addTo(mapa);
+          const mk = marcadorDe(m, pausado).addTo(mapa);
+          mk._pausado = pausado;
           marcadores.set(m.uid, mk);
         }
-        checarLugares(m);
+        if (!pausado) checarLugares(m);
       } else if (marcadores.has(m.uid)) {
         mapa.removeLayer(marcadores.get(m.uid));
         marcadores.delete(m.uid);
@@ -192,14 +277,13 @@ function ouvirFamilia() {
       // Linha na lista de membros.
       const div = document.createElement("div");
       div.className = "membro";
-      const pausado = m.sharing === false;
       const foto = m.photoURL || "./assets/default-avatar.svg";
       div.innerHTML = `
         <span class="bolinha ${pausado ? "pausado" : ""}"></span>
         <img src="${foto}" alt="Foto de ${m.name}" onerror="this.src='./assets/default-avatar.svg'" />
         <div class="info">
           <div class="nome">${m.name || "Sem nome"}${m.uid === usuario.uid ? " (você)" : ""}</div>
-          <div class="status">${pausado ? "Compartilhamento pausado" : tempoAtras(m.updatedAt)}</div>
+          <div class="status">${statusMembro(m)}</div>
         </div>`;
       // Clicar no membro leva o mapa até a localização dele.
       if (typeof m.lat === "number" && typeof m.lng === "number") {
@@ -239,31 +323,62 @@ function ouvirFamilia() {
     mostrarErro("Não foi possível carregar os membros: " + err.message);
   });
 
-  const qLugares = query(collection(db, "places"), where("familyCode", "==", perfil.familyCode));
+  const qLugares = query(collection(db, "places"), where("familyCode", "==", salaAtual()));
   pararLugares = onSnapshot(qLugares, (snap) => {
-    const lista = $("lista-lugares");
-    lista.innerHTML = "";
+    lugaresAtuais = [];
     snap.forEach((d) => {
       const p = { id: d.id, ...d.data() };
+      // Lugar antigo (sem o campo shared) conta como publicado.
+      const ehPublicado = p.shared !== false;
+      const ehMeuPrivado = p.shared === false && p.ownerUid === usuario.uid;
+      if (!ehPublicado && !ehMeuPrivado) return; // lugar privado de outra pessoa
+      lugaresAtuais.push(p);
       if (!circulosLugares.has(p.id)) {
         circulosLugares.set(p.id, L.circle([p.lat, p.lng], {
-          radius: p.radius || 150, color: "#2563eb", fillOpacity: 0.12,
-        }).bindPopup(`<strong>${p.name}</strong>`).addTo(mapa));
+          radius: p.radius || 150,
+          color: ehPublicado ? "#2563eb" : "#7c3aed", fillOpacity: 0.12,
+        }).bindPopup(`<strong>${p.name}</strong>${ehPublicado ? "" : "<br>Só para mim"}`).addTo(mapa));
       }
+    });
+    // Remove círculos de lugares que saíram da sala.
+    const ids = new Set(lugaresAtuais.map((p) => p.id));
+    for (const [id, c] of circulosLugares) {
+      if (!ids.has(id)) { mapa.removeLayer(c); circulosLugares.delete(id); }
+    }
+    renderizarLugares();
+  }, (err) => {
+    console.error(err);
+    mostrarErro("Não foi possível carregar os lugares: " + err.message);
+  });
+}
+
+// Renderiza as duas abas de lugares frequentes: Publicados e Meus lugares.
+function renderizarLugares() {
+  const pub = $("lista-lugares-publicados");
+  const meus = $("lista-lugares-meus");
+  pub.innerHTML = "";
+  meus.innerHTML = "";
+  const publicados = lugaresAtuais.filter((p) => p.shared !== false);
+  const privados = lugaresAtuais.filter((p) => p.shared === false && p.ownerUid === usuario.uid);
+  const montar = (lista, itens, vazio) => {
+    if (!itens.length) { lista.innerHTML = `<p class="pequeno">${vazio}</p>`; return; }
+    itens.forEach((p) => {
       const div = document.createElement("div");
       div.className = "lugar";
-      div.innerHTML = `<div class="info"><div class="nome">${p.name}</div><div class="status">Raio de ${p.radius || 150} m</div></div>`;
+      div.innerHTML = `<div class="info"><div class="nome">${p.name}</div><div class="status">Raio de ${p.radius || 150} m${p.shared === false ? " · Só para mim" : ""}</div></div>`;
       const btn = document.createElement("button");
       btn.type = "button"; btn.className = "secundario"; btn.textContent = "Excluir";
       btn.onclick = async () => { if (confirm(`Excluir o lugar "${p.name}"?`)) await deleteDoc(doc(db, "places", p.id)); };
       div.appendChild(btn);
       lista.appendChild(div);
     });
-    if (!snap.size) lista.innerHTML = '<p class="pequeno">Nenhum lugar cadastrado.</p>';
-  }, (err) => {
-    console.error(err);
-    mostrarErro("Não foi possível carregar os lugares: " + err.message);
-  });
+  };
+  montar(pub, publicados, "Nenhum lugar publicado nesta sala.");
+  montar(meus, privados, "Você ainda não tem lugares só seus nesta sala.");
+  $("aba-publicados").classList.toggle("aba-ativa", abaLugares === "publicados");
+  $("aba-meus").classList.toggle("aba-ativa", abaLugares === "meus");
+  pub.classList.toggle("oculto", abaLugares !== "publicados");
+  meus.classList.toggle("oculto", abaLugares !== "meus");
 }
 
 // Chegada/saída de lugares frequentes (detecção no cliente).
@@ -368,13 +483,16 @@ if (auth) {
     }
     const btnSalvar = document.querySelector("#form-perfil button[type=\"submit\"]");
     if (btnSalvar) { btnSalvar.disabled = true; btnSalvar.textContent = "Salvando..."; }
+    // Preserva salas que o usuário já tenha, se estiver recriando o perfil.
+    const salasExistentes = perfil?.familyCodes?.length ? perfil.familyCodes : [codigo];
+    const salas = salasExistentes.includes(codigo) ? salasExistentes : [...salasExistentes, codigo];
     try {
       await setDoc(doc(db, "users", usuario.uid), {
-        name: nome, familyCode: codigo, photoURL,
+        name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL,
         sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
       }, { merge: true });
       compartilhando = true;
-      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, photoURL, sharing: true };
+      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL, sharing: true };
       await entrarNoApp();
     } catch (err) {
       console.error(err);
@@ -396,12 +514,78 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+// --- Configurações (engrenagem no cabeçalho, Recurso 2) ---
+$("btn-config").addEventListener("click", () => {
+  const card = $("card-configuracoes");
+  const abrindo = card.classList.contains("oculto");
+  if (abrindo && perfil) {
+    $("config-nome").value = perfil.name || "";
+    $("config-foto-atual").src = perfil.photoURL || "./assets/default-avatar.svg";
+  }
+  card.classList.toggle("oculto");
+});
+$("btn-salvar-config").addEventListener("click", async () => {
+  const nome = $("config-nome").value.trim();
+  if (!nome) { mostrarErro("Digite um nome."); return; }
+  let photoURL = perfil?.photoURL || "";
+  const arquivo = $("config-foto").files[0];
+  if (arquivo) {
+    try {
+      photoURL = await fotoParaDataURL(arquivo);
+    } catch (err) {
+      mostrarErro("Não foi possível processar a foto. Tente outra imagem.");
+      return;
+    }
+  }
+  const btn = $("btn-salvar-config");
+  btn.disabled = true; btn.textContent = "Salvando...";
+  try {
+    await updateDoc(doc(db, "users", usuario.uid), { name: nome, photoURL, updatedAt: serverTimestamp() });
+    perfil = { ...perfil, name: nome, photoURL };
+    $("card-configuracoes").classList.add("oculto");
+    toast("Configurações salvas.");
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível salvar as configurações: " + (err?.message || err));
+  } finally {
+    btn.disabled = false; btn.textContent = "Salvar configurações";
+  }
+});
+
+// --- Salas: trocar, criar, entrar (Recurso 3) ---
+$("select-sala").addEventListener("change", (e) => trocarSala(e.target.value));
+$("btn-nova-sala").addEventListener("click", async () => {
+  const nome = prompt("Nome da nova sala (ex.: benjamim):");
+  if (nome === null) return;
+  if (!normalizarSala(nome)) { toast("Digite um nome para a sala."); return; }
+  await adicionarSala(nome);
+});
+$("btn-entrar-sala").addEventListener("click", async () => {
+  const codigo = prompt("Código da sala para entrar (ex.: benjamim):");
+  if (codigo === null) return;
+  if (!normalizarSala(codigo)) { toast("Digite o código da sala."); return; }
+  await adicionarSala(codigo);
+});
+
+// --- Abas de lugares frequentes (Recurso 4) ---
+$("aba-publicados").addEventListener("click", () => { abaLugares = "publicados"; renderizarLugares(); });
+$("aba-meus").addEventListener("click", () => { abaLugares = "meus"; renderizarLugares(); });
+
 mostrarTela("auth");
       return;
     }
     const snap = await getDoc(doc(db, "users", user.uid));
     if (snap.exists() && snap.data().name && snap.data().familyCode) {
       perfil = snap.data();
+      // Migração: perfis antigos só têm familyCode; cria familyCodes/currentRoom.
+      if (!perfil.familyCodes || !perfil.familyCodes.length) {
+        const salas = [perfil.familyCode];
+        try {
+          await updateDoc(doc(db, "users", user.uid), { familyCodes: salas, currentRoom: perfil.familyCode });
+        } catch (e) { console.error(e); }
+        perfil = { ...perfil, familyCodes: salas, currentRoom: perfil.familyCode };
+      }
+      if (!perfil.currentRoom) perfil = { ...perfil, currentRoom: perfil.familyCode };
       compartilhando = perfil.sharing !== false;
       await entrarNoApp();
     } else {
@@ -416,6 +600,7 @@ async function entrarNoApp() {
   iniciarMapa();
   setTimeout(() => mapa.invalidateSize(), 100);
   atualizarBotaoCompartilhar();
+  preencherSalas();
   ouvirFamilia();
   iniciarCompartilhamento();
 }
@@ -429,7 +614,7 @@ function atualizarBotaoCompartilhar() {
   }
   $("status-localizacao").textContent = compartilhando
     ? "Compartilhamento ativo."
-    : "Compartilhamento pausado — você não aparece no mapa dos outros.";
+    : "Compartilhamento pausado — sua última localização continua visível no mapa.";
 }
 
 async function alternarCompartilhamento() {
@@ -448,8 +633,9 @@ $("form-lugar").addEventListener("submit", async (e) => {
   const raio = Math.min(2000, Math.max(50, Number($("raio-lugar").value) || 150));
   if (!nome) return;
   await addDoc(collection(db, "places"), {
-    familyCode: perfil.familyCode, name: nome,
+    familyCode: salaAtual(), name: nome,
     lat: posicaoAtual.lat, lng: posicaoAtual.lng, radius: raio,
+    ownerUid: usuario.uid, shared: $("publicar-lugar").checked,
     createdAt: serverTimestamp(),
   });
   $("nome-lugar").value = "";
