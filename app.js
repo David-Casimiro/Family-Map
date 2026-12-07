@@ -10,9 +10,10 @@ import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
   collection, query, where, onSnapshot, addDoc, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
-import {
-  getStorage, ref as storageRef, uploadBytes, getDownloadURL,
-} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-storage.js";
+// Foto de perfil: salva como imagem pequena (base64) no Firestore,
+// no campo photoURL do usuário — sem usar o Storage (que exige Blaze pago).
+// O GitHub não pode receber upload direto do navegador: precisaria expor
+// um token no código público, e qualquer visitante poderia escrever no repo.
 import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
 
 const $ = (id) => document.getElementById(id);
@@ -36,7 +37,7 @@ function toast(msg) {
 }
 
 // --- Firebase: se não estiver configurado, avisa e não tenta conectar ---
-let auth = null, db = null, storage = null;
+let auth = null, db = null;
 if (!isFirebaseConfigured()) {
   mostrarErro(
     "Firebase não configurado: abra firebase-config.js e substitua os valores " +
@@ -49,7 +50,6 @@ if (!isFirebaseConfigured()) {
   const app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
-  storage = getStorage(app);
 }
 
 // --- Estado ---
@@ -242,6 +242,31 @@ function checarLugares(membro) {
   try { localStorage.setItem("ft-estado-lugares", JSON.stringify(estadoLugares)); } catch { /* sem storage */ }
 }
 
+
+// Redimensiona a foto para no máximo 256px e devolve como data URL JPEG,
+// pequena o suficiente para caber no documento do usuário no Firestore.
+function fotoParaDataURL(arquivo) {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onerror = () => reject(new Error("Falha ao ler a foto."));
+    leitor.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Arquivo de imagem inválido."));
+      img.onload = () => {
+        const max = 256;
+        const escala = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * escala));
+        canvas.height = Math.max(1, Math.round(img.height * escala));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.8));
+      };
+      img.src = leitor.result;
+    };
+    leitor.readAsDataURL(arquivo);
+  });
+}
+
 // --- Autenticação / perfil ---
 if (auth) {
   $("form-auth").addEventListener("submit", async (e) => {
@@ -294,11 +319,9 @@ if (auth) {
     const arquivo = $("foto").files[0];
     if (arquivo) {
       try {
-        const refFoto = storageRef(storage, `profile-photos/${usuario.uid}/foto.jpg`);
-        await uploadBytes(refFoto, arquivo);
-        photoURL = await getDownloadURL(refFoto);
+        photoURL = await fotoParaDataURL(arquivo);
       } catch (err) {
-        mostrarErro("Não foi possível enviar a foto. Verifique as regras do Storage e tente de novo.");
+        mostrarErro("Não foi possível processar a foto. Tente outra imagem.");
         return;
       }
     }
