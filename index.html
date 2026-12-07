@@ -7,12 +7,6 @@
   <meta name="description" content="Acompanhe onde sua família está, com consentimento de cada pessoa. Mapa em tempo real, lugares frequentes e pausa do compartilhamento." />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="./styles.css" />
-  <style>
-    /* Botão Sair menor no cabeçalho. */
-    #btn-sair { width: auto; padding: 0.5rem 0.9rem; font-size: 0.9rem; margin-top: 0; flex-shrink: 0; }
-    /* Botão Excluir ao lado do lugar, não embaixo dele. */
-    .lugar button { width: auto; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
-  </style>
   <link rel="manifest" href="./manifest.webmanifest" />
   <meta name="theme-color" content="#2563eb" />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f172a" />
@@ -71,10 +65,6 @@
 
     <!-- Mapa / app -->
     <section id="tela-app" class="oculto">
-      <div class="card">
-        <p id="status-localizacao" class="pequeno">Compartilhamento ativo.</p>
-      </div>
-
       <section id="card-configuracoes" class="card oculto">
         <h2>Configurações</h2>
         <img id="config-foto-atual" src="./assets/default-avatar.svg" alt="Foto atual" />
@@ -86,10 +76,14 @@
       </section>
 
       <div class="grade">
-        <div id="map" aria-label="Mapa com a localização da família"></div>
+        <div class="mapa-envoltorio">
+          <div id="map" aria-label="Mapa com a localização da família"></div>
+          <div id="mapa-carregando" class="mapa-carregando oculto">Buscando sua localização…</div>
+        </div>
         <div>
           <section class="card">
             <h2>Quem está no mapa</h2>
+            <p id="status-localizacao" class="pequeno status-linha">Compartilhamento ativo.</p>
             <div id="lista-membros"><p class="pequeno">Nenhum membro ainda.</p></div>
           </section>
 
@@ -115,6 +109,7 @@
           </section>
         </div>
       </div>
+      <button id="btn-fab-minha-posicao" type="button" class="fab" aria-label="Ir para minha posição">◎</button>
     </section>
 
     <footer class="pequeno">
@@ -123,7 +118,7 @@
   </main>
 
   <div id="overlay-menu" class="oculto"></div>
-  <aside id="menu-lateral" aria-label="Menu">
+  <aside id="menu-lateral" aria-label="Menu" tabindex="-1">
     <div class="menu-perfil">
       <img id="foto-menu" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
       <span id="nome-menu"></span>
@@ -139,6 +134,19 @@
       <button id="btn-sair" type="button" class="secundario">Sair</button>
     </div>
   </aside>
+
+  <div id="overlay-sheet" class="oculto"></div>
+  <div id="sheet" class="sheet oculto" role="dialog" aria-modal="true" aria-labelledby="sheet-titulo">
+    <div class="sheet-alca"></div>
+    <h2 id="sheet-titulo"></h2>
+    <p id="sheet-texto" class="pequeno"></p>
+    <label id="sheet-rotulo" for="sheet-entrada"></label>
+    <input id="sheet-entrada" type="text" maxlength="40" />
+    <div class="sheet-botoes">
+      <button id="sheet-cancelar" type="button" class="secundario">Cancelar</button>
+      <button id="sheet-confirmar" type="button">Confirmar</button>
+    </div>
+  </div>
 
   <div id="toast" role="status"></div>
 
