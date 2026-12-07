@@ -119,6 +119,15 @@ function iniciarCompartilhamento() {
     return;
   }
   if (watchId !== null) return;
+  // Leitura única para centralizar o mapa logo na primeira abertura,
+  // sem esperar o watch disparar.
+  navigator.geolocation.getCurrentPosition((pos) => {
+    posicaoAtual = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (mapa && !$("tela-app").classList.contains("oculto")) {
+      mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 15);
+      iniciarCompartilhamento.jaCentralizou = true;
+    }
+  }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   watchId = navigator.geolocation.watchPosition(
     async (pos) => {
       posicaoAtual = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -225,6 +234,9 @@ function ouvirFamilia() {
       if (!vistos.has(uid)) { mapa.removeLayer(mk); marcadores.delete(uid); }
     }
     if (!snap.size) lista.innerHTML = '<p class="pequeno">Nenhum membro ainda.</p>';
+  }, (err) => {
+    console.error(err);
+    mostrarErro("Não foi possível carregar os membros: " + err.message);
   });
 
   const qLugares = query(collection(db, "places"), where("familyCode", "==", perfil.familyCode));
@@ -248,6 +260,9 @@ function ouvirFamilia() {
       lista.appendChild(div);
     });
     if (!snap.size) lista.innerHTML = '<p class="pequeno">Nenhum lugar cadastrado.</p>';
+  }, (err) => {
+    console.error(err);
+    mostrarErro("Não foi possível carregar os lugares: " + err.message);
   });
 }
 
