@@ -270,6 +270,8 @@ function preencherSalas() {
   const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
   lista.innerHTML = "";
   salas.forEach((s) => {
+    const linha = document.createElement("div");
+    linha.className = "mapa-linha";
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "secundario mapa-item" + (s === salaAtual() ? " mapa-atual" : "");
@@ -278,7 +280,15 @@ function preencherSalas() {
       await trocarSala(s);
       fecharMenu();
     });
-    lista.appendChild(btn);
+    const btnSair = document.createElement("button");
+    btnSair.type = "button";
+    btnSair.className = "secundario mapa-sair";
+    btnSair.textContent = "Sair";
+    btnSair.setAttribute("aria-label", `Sair do mapa ${s}`);
+    btnSair.addEventListener("click", () => sairDoMapa(s));
+    linha.appendChild(btn);
+    linha.appendChild(btnSair);
+    lista.appendChild(linha);
   });
   atualizarPerfilCabecalho();
 }
@@ -315,6 +325,41 @@ async function adicionarSala(nova) {
     console.error(err);
     mostrarErro("Não foi possível entrar no mapa: " + (err?.message || err));
   }
+}
+
+// Sair de um mapa: remove o mapa só da lista do usuário atual.
+// O mapa continua existindo para os outros membros; lugares e outros
+// usuários não são apagados. Não confundir com excluir o mapa para todos.
+async function sairDoMapa(nome) {
+  nome = normalizarSala(nome);
+  if (!nome) return;
+  const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
+  if (salas.length <= 1) {
+    toast("Você precisa de pelo menos um mapa.");
+    return;
+  }
+  fecharMenu();
+  abrirSheet({
+    titulo: "Sair do mapa?",
+    texto: `Você vai sair do mapa "${nome}" só para você. O mapa continua existindo para os outros membros e nada é apagado. Se for o mapa atual, você passa para outro mapa seu.`,
+    textoConfirmar: "Sair do mapa",
+    aoConfirmar: async () => {
+      try {
+        const novasSalas = salas.filter((s) => s !== nome);
+        const novoAtual = salaAtual() === nome ? novasSalas[0] : salaAtual();
+        await updateDoc(doc(db, "users", usuario.uid), {
+          familyCodes: novasSalas, currentRoom: novoAtual, familyCode: novoAtual, updatedAt: serverTimestamp(),
+        });
+        perfil = { ...perfil, familyCodes: novasSalas, currentRoom: novoAtual, familyCode: novoAtual };
+        preencherSalas();
+        ouvirFamilia();
+        toast(`Você saiu do mapa "${nome}".`);
+      } catch (err) {
+        console.error(err);
+        mostrarErro("Não foi possível sair do mapa: " + (err?.message || err));
+      }
+    },
+  });
 }
 
 // --- Listeners da família ---
@@ -506,7 +551,7 @@ function renderizarLugares() {
 // Item 14: remove do estadoLugares (localStorage) as chaves de lugares ou
 // membros que não existem mais, para o registro não crescer sem limite.
 function salvarEstadoLugares() {
-  salvarEstadoLugares();
+  try { localStorage.setItem("ft-estado-lugares", JSON.stringify(estadoLugares)); } catch { /* sem storage */ }
 }
 function podarEstadoLugares(idsLugares, uidsMembros) {
   let mudou = false;
@@ -614,7 +659,7 @@ if (auth) {
       titulo: "Novo mapa",
       texto: "Escolha um nome para o novo mapa. Quem tiver o código entra nele.",
       rotulo: "Nome do mapa",
-      placeholder: "Ex.: benjamim",
+      placeholder: "Ex.: familia-silva",
       textoConfirmar: "Criar mapa",
       aoConfirmar: async (valor) => {
         if (!normalizarSala(valor)) { toast("Digite um nome para o mapa."); return; }
@@ -628,7 +673,7 @@ if (auth) {
       titulo: "Entrar num mapa",
       texto: "Digite o código do mapa para entrar nele.",
       rotulo: "Código do mapa",
-      placeholder: "Ex.: benjamim",
+      placeholder: "Ex.: familia-silva",
       textoConfirmar: "Entrar no mapa",
       aoConfirmar: async (valor) => {
         if (!normalizarSala(valor)) { toast("Digite o código do mapa."); return; }
@@ -739,26 +784,7 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       perfil = null;
-      // Item 3: botão flutuante — centralizar o mapa na minha posição.
-$("btn-fab-minha-posicao").addEventListener("click", () => {
-  if (posicaoAtual && mapa) {
-    mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 16);
-  } else {
-    toast("Sua posição ainda não foi obtida.");
-  }
-});
-
-// Item 8: re-renderiza os "há X min" a cada 60 s, sem esperar um snapshot novo.
-setInterval(() => {
-  document.querySelectorAll("#lista-membros .membro").forEach((div) => {
-    const m = membrosCache.get(div.dataset.uid);
-    if (!m) return;
-    const statusEl = div.querySelector(".status");
-    if (statusEl) statusEl.textContent = statusMembro(m);
-  });
-}, 60000);
-
-mostrarTela("auth");
+      mostrarTela("auth");
       return;
     }
     const snap = await getDoc(doc(db, "users", user.uid));
@@ -847,6 +873,26 @@ $("form-lugar").addEventListener("submit", async (e) => {
     if (btnAdicionar) { btnAdicionar.disabled = false; btnAdicionar.textContent = "Adicionar na minha posição atual"; }
   }
 });
+
+// Item 3: botão flutuante — centralizar o mapa na minha posição.
+// Item 8: re-renderiza os "há X min" a cada 60 s, sem esperar um snapshot novo.
+// Registrados uma só vez no top-level: dentro do if (!user) do
+// onAuthStateChanged seriam recriados a cada logout e duplicariam.
+$("btn-fab-minha-posicao").addEventListener("click", () => {
+  if (posicaoAtual && mapa) {
+    mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 16);
+  } else {
+    toast("Sua posição ainda não foi obtida.");
+  }
+});
+setInterval(() => {
+  document.querySelectorAll("#lista-membros .membro").forEach((div) => {
+    const m = membrosCache.get(div.dataset.uid);
+    if (!m) return;
+    const statusEl = div.querySelector(".status");
+    if (statusEl) statusEl.textContent = statusMembro(m);
+  });
+}, 60000);
 
 mostrarTela("auth");
 
