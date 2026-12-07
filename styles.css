@@ -183,6 +183,10 @@ button.pausado { background: var(--verde); }
 #lista-mapas { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
 #lista-mapas .mapa-item { text-align: left; margin-top: 0; }
 #lista-mapas .mapa-item.mapa-atual { background: var(--azul); color: #fff; }
+/* Linha de cada mapa: botão do nome (trocar) + botão "Sair" (alvo ≥ 44px). */
+.mapa-linha { display: flex; gap: 0.5rem; align-items: stretch; }
+.mapa-linha .mapa-item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mapa-linha .mapa-sair { width: auto; min-width: 44px; min-height: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
 #menu-lateral nav > button { margin-top: 0.5rem; }
 .menu-rodape { padding: 1rem; border-top: 1px solid var(--borda); }
 .menu-rodape button { margin-top: 0; }
