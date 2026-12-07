@@ -141,3 +141,22 @@ button.pausado { background: var(--verde); }
   button { width: auto; }
   #map { height: 62vh; }
 }
+
+/* Tema escuro: segue o tema do celular (prefers-color-scheme). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --azul: #3b82f6;
+    --azul-escuro: #2563eb;
+    --fundo: #0f172a;
+    --cartao: #1e293b;
+    --texto: #f1f5f9;
+    --texto-suave: #94a3b8;
+    --borda: #334155;
+  }
+  input, select { background: #0f172a; color: var(--texto); }
+  button.secundario { background: #334155; color: var(--texto); }
+  .membro, .lugar { border-top-color: #334155; }
+  #banner-erro { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
+  #toast { background: #e2e8f0; color: #0f172a; }
+}
