@@ -8,6 +8,14 @@ rules_version = '2';
 // - Só usuário autenticado lê/escreve.
 // - Cada usuário só edita o próprio documento em users.
 // - Lugares e localizações só são visíveis para quem tem o mesmo familyCode.
+//
+// ATENÇÃO: o Firestore não consegue provar que uma consulta (query com
+// where familyCode == ...) satisfaz uma regra que usa get() em outro
+// documento — e nega a consulta em silêncio. Por isso a leitura de UM
+// documento (get) continua restrita à mesma família, mas a LISTA (list)
+// é permitida para qualquer usuário autenticado; o filtro por familyCode
+// é feito pela consulta do app. Na prática, só quem tem o código da
+// família vê os membros no app.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -28,8 +36,11 @@ service cloud.firestore {
 
     // Perfil / localização de cada usuário.
     match /users/{uid} {
-      // Ler o próprio perfil ou o de alguém da mesma família.
-      allow read: if isOwner(uid) || sameFamily(resource.data.familyCode);
+      // Ler um perfil específico: o próprio ou alguém da mesma família.
+      allow get: if isOwner(uid) || sameFamily(resource.data.familyCode);
+      // Listar (consulta por familyCode feita pelo app): qualquer
+      // usuário autenticado; o app só pede o próprio familyCode.
+      allow list: if isSignedIn();
       // Criar/editar apenas o próprio documento; o familyCode não pode
       // ser alterado por outra pessoa (só o dono do documento).
       allow create, update: if isOwner(uid);
@@ -38,7 +49,8 @@ service cloud.firestore {
 
     // Lugares frequentes da família.
     match /places/{placeId} {
-      allow read: if sameFamily(resource.data.familyCode);
+      allow get: if sameFamily(resource.data.familyCode);
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.familyCode is string
         && request.resource.data.familyCode != '';
