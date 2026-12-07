@@ -22,7 +22,10 @@
     <div>
       <h1>Family Tracker</h1>
     </div>
-    <button id="btn-sair" class="secundario oculto" type="button">Sair</button>
+    <div class="acoes-cabecalho">
+      <button id="btn-config" class="secundario oculto" type="button" aria-label="Configurações">⚙</button>
+      <button id="btn-sair" class="secundario oculto" type="button">Sair</button>
+    </div>
   </header>
 
   <main>
@@ -69,6 +72,23 @@
         <p id="status-localizacao" class="pequeno">Compartilhamento ativo.</p>
       </div>
 
+      <div class="card barra-sala">
+        <label for="select-sala">Sala</label>
+        <select id="select-sala"></select>
+        <button id="btn-nova-sala" type="button" class="secundario">Nova sala</button>
+        <button id="btn-entrar-sala" type="button" class="secundario">Entrar numa sala</button>
+      </div>
+
+      <section id="card-configuracoes" class="card oculto">
+        <h2>Configurações</h2>
+        <img id="config-foto-atual" src="./assets/default-avatar.svg" alt="Foto atual" />
+        <label for="config-nome">Nome</label>
+        <input id="config-nome" type="text" maxlength="60" />
+        <label for="config-foto">Foto de perfil</label>
+        <input id="config-foto" type="file" accept="image/*" />
+        <button id="btn-salvar-config" type="button">Salvar configurações</button>
+      </section>
+
       <div class="grade">
         <div id="map" aria-label="Mapa com a localização da família"></div>
         <div>
@@ -84,16 +104,25 @@
               <input id="nome-lugar" type="text" required maxlength="60" placeholder="Ex.: Casa, Escola, Trabalho" />
               <label for="raio-lugar">Raio (metros)</label>
               <input id="raio-lugar" type="number" min="50" max="2000" step="50" value="150" />
+              <label class="consentimento">
+                <input id="publicar-lugar" type="checkbox" checked />
+                Publicar para a família
+              </label>
               <button type="submit">Adicionar na minha posição atual</button>
             </form>
-            <div id="lista-lugares"></div>
+            <div class="abas" role="tablist">
+              <button id="aba-publicados" type="button" class="secundario aba-ativa">Publicados</button>
+              <button id="aba-meus" type="button" class="secundario">Meus lugares</button>
+            </div>
+            <div id="lista-lugares-publicados"></div>
+            <div id="lista-lugares-meus" class="oculto"></div>
           </section>
         </div>
       </div>
     </section>
 
     <footer class="pequeno">
-      <p>Use apenas com consentimento claro de todos. Cada pessoa pode pausar o compartilhamento quando quiser — a localização dela some do mapa dos outros.</p>
+      <p>Use apenas com consentimento claro de todos. Cada pessoa pode pausar o compartilhamento quando quiser — nesse caso, fica visível só a última localização registrada dela.</p>
     </footer>
   </main>
 
