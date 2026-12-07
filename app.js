@@ -60,6 +60,8 @@ let posicaoAtual = null;
 let watchId = null;
 let mapa = null;
 let marcadores = new Map(); // uid -> marker
+let pausadoPorUid = new Map(); // uid -> pausado (item 13: sem hack em propriedade privada do Leaflet)
+let membrosCache = new Map(); // uid -> dados do membro (item 8: re-render dos "há X min" a cada 60 s)
 let circulosLugares = new Map(); // placeId -> circle
 let abaLugares = "publicados"; // "publicados" | "meus"
 let lugaresAtuais = []; // lugares visíveis na sala atual (publicados + meus privados)
@@ -119,21 +121,62 @@ function abrirMenu() {
   $("menu-lateral").classList.add("aberto");
   $("overlay-menu").classList.remove("oculto");
   $("btn-menu").setAttribute("aria-expanded", "true");
+  $("menu-lateral").focus(); // item 10: foco vai para o menu ao abrir
 }
 function fecharMenu() {
+  const estavaAberto = $("menu-lateral").classList.contains("aberto");
   $("menu-lateral").classList.remove("aberto");
   $("overlay-menu").classList.add("oculto");
   $("btn-menu").setAttribute("aria-expanded", "false");
+  // Item 10: foco volta ao hambúrguer ao fechar (só se a tela do app estiver visível).
+  if (estavaAberto && !$("tela-app").classList.contains("oculto")) $("btn-menu").focus();
 }
 function alternarMenu() {
   if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
   else abrirMenu();
 }
 
+// Item 2: painel inferior (bottom sheet) genérico — substitui prompt()/confirm().
+// Uso: abrirSheet({ titulo, texto, rotulo, valor, placeholder, textoConfirmar, aoConfirmar })
+let sheetAoConfirmar = null;
+function abrirSheet({ titulo, texto = "", rotulo = "", valor = "", placeholder = "", textoConfirmar = "Confirmar", aoConfirmar }) {
+  $("sheet-titulo").textContent = titulo;
+  $("sheet-texto").textContent = texto;
+  $("sheet-texto").classList.toggle("oculto", !texto);
+  const rot = $("sheet-rotulo");
+  const entrada = $("sheet-entrada");
+  rot.textContent = rotulo;
+  rot.classList.toggle("oculto", !rotulo);
+  entrada.classList.toggle("oculto", !rotulo);
+  entrada.value = valor;
+  entrada.placeholder = placeholder || "";
+  $("sheet-confirmar").textContent = textoConfirmar;
+  sheetAoConfirmar = aoConfirmar || null;
+  $("overlay-sheet").classList.remove("oculto");
+  $("sheet").classList.remove("oculto");
+  requestAnimationFrame(() => $("sheet").classList.add("aberta"));
+  setTimeout(() => { if (rotulo) entrada.focus(); else $("sheet-confirmar").focus(); }, 250);
+}
+function fecharSheet() {
+  $("sheet").classList.remove("aberta");
+  setTimeout(() => {
+    $("overlay-sheet").classList.add("oculto");
+    $("sheet").classList.add("oculto");
+  }, 250);
+  sheetAoConfirmar = null;
+}
+
 // --- Mapa ---
 function iniciarMapa() {
   if (mapa) return;
-  mapa = L.map("map").setView([-23.55, -46.63], 13); // São Paulo como centro inicial
+  // Item 12: se o CDN do Leaflet falhou, não quebrar o app — avisar e seguir sem mapa.
+  if (typeof L === "undefined") {
+    mostrarErro("Não foi possível carregar o mapa: verifique sua conexão e recarregue a página.");
+    return;
+  }
+  // Item 4: centro neutro (mundo); o mapa só centraliza de verdade após a
+  // primeira leitura de posição (ou na última posição salva do perfil).
+  mapa = L.map("map").setView([0, 0], 2);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -151,6 +194,16 @@ function marcadorDe(membro, pausado) {
     .bindPopup(`<strong>${membro.name}</strong><br>${tempoAtras(membro.updatedAt)}`);
 }
 
+// Item 4: véu "Buscando sua localização…" sobre o mapa até a primeira leitura.
+function mostrarCarregandoMapa(texto) {
+  const el = $("mapa-carregando");
+  if (el) { el.textContent = texto || "Buscando sua localização…"; el.classList.remove("oculto"); }
+}
+function esconderCarregandoMapa() {
+  const el = $("mapa-carregando");
+  if (el) el.classList.add("oculto");
+}
+
 // --- Localização ---
 function iniciarCompartilhamento() {
   if (!("geolocation" in navigator)) {
@@ -165,6 +218,7 @@ function iniciarCompartilhamento() {
     if (mapa && !$("tela-app").classList.contains("oculto")) {
       mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 15);
       iniciarCompartilhamento.jaCentralizou = true;
+      esconderCarregandoMapa();
     }
   }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   watchId = navigator.geolocation.watchPosition(
@@ -184,9 +238,11 @@ function iniciarCompartilhamento() {
           mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 15);
           iniciarCompartilhamento.jaCentralizou = true;
         }
+        esconderCarregandoMapa();
       }
     },
     (err) => {
+      esconderCarregandoMapa();
       if (err.code === err.PERMISSION_DENIED) {
         mostrarErro("Localização negada: permita o acesso à localização no navegador para aparecer no mapa. Você continua vendo os outros membros.");
       } else if (err.code === err.POSITION_UNAVAILABLE) {
@@ -273,6 +329,8 @@ function ouvirFamilia() {
   }
   marcadores.clear();
   circulosLugares.clear();
+  pausadoPorUid.clear();
+  membrosCache.clear();
   const qMembros = query(collection(db, "users"), where("familyCodes", "array-contains", salaAtual()));
   pararMembros = onSnapshot(qMembros, (snap) => {
     const lista = $("lista-membros");
@@ -282,33 +340,39 @@ function ouvirFamilia() {
       const m = { uid: d.id, ...d.data() };
       vistos.add(m.uid);
       const pausado = m.sharing === false;
+      membrosCache.set(m.uid, m); // item 8: guarda os dados para re-render dos tempos
       // Marcador sempre que há posição salva, mesmo pausado ou offline:
       // pausado fica cinza e translúcido, na última localização conhecida.
       // Só a posição de quem está compartilhando é atualizada (e checada
       // nos lugares); a de quem pausou fica congelada na última posição.
       const temPosicao = typeof m.lat === "number" && typeof m.lng === "number";
-      if (temPosicao) {
+      if (temPosicao && mapa) {
         if (marcadores.has(m.uid)) {
           const mk = marcadores.get(m.uid);
           mk.setLatLng([m.lat, m.lng]);
-          if (mk._pausado !== pausado) {
+          if (pausadoPorUid.get(m.uid) !== pausado) {
             mk.setIcon(marcadorDe(m, pausado).options.icon);
             mk.setOpacity(pausado ? 0.6 : 1);
-            mk._pausado = pausado;
+            pausadoPorUid.set(m.uid, pausado);
           }
         } else {
           const mk = marcadorDe(m, pausado).addTo(mapa);
-          mk._pausado = pausado;
+          pausadoPorUid.set(m.uid, pausado);
           marcadores.set(m.uid, mk);
         }
         if (!pausado) checarLugares(m);
-      } else if (marcadores.has(m.uid)) {
+      } else if (mapa && marcadores.has(m.uid)) {
         mapa.removeLayer(marcadores.get(m.uid));
         marcadores.delete(m.uid);
+        pausadoPorUid.delete(m.uid);
       }
       // Linha na lista de membros.
       const div = document.createElement("div");
       div.className = "membro";
+      div.dataset.uid = m.uid;
+      // Item 5: a linha é um botão para o teclado (Enter/Espaço centraliza no membro).
+      div.setAttribute("role", "button");
+      div.tabIndex = 0;
       const foto = m.photoURL || "./assets/default-avatar.svg";
       div.innerHTML = `
         <span class="bolinha ${pausado ? "pausado" : ""}"></span>
@@ -317,16 +381,20 @@ function ouvirFamilia() {
           <div class="nome">${m.name || "Sem nome"}${m.uid === usuario.uid ? " (você)" : ""}</div>
           <div class="status">${statusMembro(m)}</div>
         </div>`;
-      // Clicar no membro leva o mapa até a localização dele.
+      // Clicar (ou Enter/Espaço) no membro leva o mapa até a localização dele.
       if (typeof m.lat === "number" && typeof m.lng === "number") {
         div.style.cursor = "pointer";
         div.title = "Ver no mapa";
-        div.addEventListener("click", () => {
+        const centralizarEmMembro = () => {
           if (mapa) {
             mapa.setView([m.lat, m.lng], 16);
             const mk = marcadores.get(m.uid);
             if (mk) mk.openPopup();
           }
+        };
+        div.addEventListener("click", centralizarEmMembro);
+        div.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); centralizarEmMembro(); }
         });
       }
       // Botão Pausar/Retomar ao lado do próprio nome.
@@ -347,8 +415,14 @@ function ouvirFamilia() {
     });
     // Remove marcadores de quem saiu da família.
     for (const [uid, mk] of marcadores) {
-      if (!vistos.has(uid)) { mapa.removeLayer(mk); marcadores.delete(uid); }
+      if (!vistos.has(uid)) {
+        if (mapa) mapa.removeLayer(mk);
+        marcadores.delete(uid);
+        pausadoPorUid.delete(uid);
+        membrosCache.delete(uid);
+      }
     }
+    podarEstadoLugares(null, vistos); // item 14: sem chaves de quem saiu
     if (!snap.size) lista.innerHTML = '<p class="pequeno">Nenhum membro ainda.</p>';
   }, (err) => {
     console.error(err);
@@ -365,7 +439,7 @@ function ouvirFamilia() {
       const ehMeuPrivado = p.shared === false && p.ownerUid === usuario.uid;
       if (!ehPublicado && !ehMeuPrivado) return; // lugar privado de outra pessoa
       lugaresAtuais.push(p);
-      if (!circulosLugares.has(p.id)) {
+      if (!circulosLugares.has(p.id) && mapa) {
         circulosLugares.set(p.id, L.circle([p.lat, p.lng], {
           radius: p.radius || 150,
           color: ehPublicado ? "#2563eb" : "#7c3aed", fillOpacity: 0.12,
@@ -375,8 +449,9 @@ function ouvirFamilia() {
     // Remove círculos de lugares que saíram da sala.
     const ids = new Set(lugaresAtuais.map((p) => p.id));
     for (const [id, c] of circulosLugares) {
-      if (!ids.has(id)) { mapa.removeLayer(c); circulosLugares.delete(id); }
+      if (!ids.has(id)) { if (mapa) mapa.removeLayer(c); circulosLugares.delete(id); }
     }
+    podarEstadoLugares(ids, null); // item 14: sem chaves de lugares excluídos
     renderizarLugares();
   }, (err) => {
     console.error(err);
@@ -400,7 +475,22 @@ function renderizarLugares() {
       div.innerHTML = `<div class="info"><div class="nome">${p.name}</div><div class="status">Raio de ${p.radius || 150} m${p.shared === false ? " · Só para mim" : ""}</div></div>`;
       const btn = document.createElement("button");
       btn.type = "button"; btn.className = "secundario"; btn.textContent = "Excluir";
-      btn.onclick = async () => { if (confirm(`Excluir o lugar "${p.name}"?`)) await deleteDoc(doc(db, "places", p.id)); };
+      btn.onclick = () => {
+        abrirSheet({
+          titulo: "Excluir lugar?",
+          texto: `Excluir o lugar "${p.name}"?`,
+          textoConfirmar: "Excluir",
+          aoConfirmar: async () => {
+            try {
+              await deleteDoc(doc(db, "places", p.id));
+              toast(`Lugar "${p.name}" excluído.`);
+            } catch (err) {
+              console.error(err);
+              mostrarErro("Não foi possível excluir o lugar: " + (err?.message || err));
+            }
+          },
+        });
+      };
       div.appendChild(btn);
       lista.appendChild(div);
     });
@@ -411,6 +501,23 @@ function renderizarLugares() {
   $("aba-meus").classList.toggle("aba-ativa", abaLugares === "meus");
   pub.classList.toggle("oculto", abaLugares !== "publicados");
   meus.classList.toggle("oculto", abaLugares !== "meus");
+}
+
+// Item 14: remove do estadoLugares (localStorage) as chaves de lugares ou
+// membros que não existem mais, para o registro não crescer sem limite.
+function salvarEstadoLugares() {
+  salvarEstadoLugares();
+}
+function podarEstadoLugares(idsLugares, uidsMembros) {
+  let mudou = false;
+  for (const chave of Object.keys(estadoLugares)) {
+    const [uid, placeId] = chave.split("|");
+    if ((idsLugares && !idsLugares.has(placeId)) || (uidsMembros && !uidsMembros.has(uid))) {
+      delete estadoLugares[chave];
+      mudou = true;
+    }
+  }
+  if (mudou) salvarEstadoLugares();
 }
 
 // Chegada/saída de lugares frequentes (detecção no cliente).
@@ -501,19 +608,51 @@ if (auth) {
   // Menu lateral (drawer): hambúrguer, overlay, mapas e editar perfil.
   $("btn-menu").addEventListener("click", alternarMenu);
   $("overlay-menu").addEventListener("click", fecharMenu);
-  $("btn-novo-mapa").addEventListener("click", async () => {
-    const nome = prompt("Nome do novo mapa (ex.: benjamim):");
-    if (nome === null) return;
-    if (!normalizarSala(nome)) { toast("Digite um nome para o mapa."); return; }
-    await adicionarSala(nome);
+  $("btn-novo-mapa").addEventListener("click", () => {
     fecharMenu();
+    abrirSheet({
+      titulo: "Novo mapa",
+      texto: "Escolha um nome para o novo mapa. Quem tiver o código entra nele.",
+      rotulo: "Nome do mapa",
+      placeholder: "Ex.: benjamim",
+      textoConfirmar: "Criar mapa",
+      aoConfirmar: async (valor) => {
+        if (!normalizarSala(valor)) { toast("Digite um nome para o mapa."); return; }
+        await adicionarSala(valor);
+      },
+    });
   });
-  $("btn-entrar-mapa").addEventListener("click", async () => {
-    const codigo = prompt("Código do mapa para entrar (ex.: benjamim):");
-    if (codigo === null) return;
-    if (!normalizarSala(codigo)) { toast("Digite o código do mapa."); return; }
-    await adicionarSala(codigo);
+  $("btn-entrar-mapa").addEventListener("click", () => {
     fecharMenu();
+    abrirSheet({
+      titulo: "Entrar num mapa",
+      texto: "Digite o código do mapa para entrar nele.",
+      rotulo: "Código do mapa",
+      placeholder: "Ex.: benjamim",
+      textoConfirmar: "Entrar no mapa",
+      aoConfirmar: async (valor) => {
+        if (!normalizarSala(valor)) { toast("Digite o código do mapa."); return; }
+        await adicionarSala(valor);
+      },
+    });
+  });
+  // Bottom sheet: overlay e botões.
+  $("overlay-sheet").addEventListener("click", fecharSheet);
+  $("sheet-cancelar").addEventListener("click", fecharSheet);
+  $("sheet-confirmar").addEventListener("click", () => {
+    const valor = $("sheet-entrada").value.trim();
+    const cb = sheetAoConfirmar;
+    fecharSheet();
+    if (cb) cb(valor);
+  });
+  $("sheet-entrada").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("sheet-confirmar").click(); }
+  });
+  // Item 10: Esc fecha o sheet primeiro; senão, fecha o menu lateral.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("sheet").classList.contains("oculto")) { fecharSheet(); return; }
+    if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
   });
   // Editar perfil: abre o cartão de configurações existente.
   $("btn-editar-perfil").addEventListener("click", () => {
@@ -600,7 +739,26 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       perfil = null;
-      mostrarTela("auth");
+      // Item 3: botão flutuante — centralizar o mapa na minha posição.
+$("btn-fab-minha-posicao").addEventListener("click", () => {
+  if (posicaoAtual && mapa) {
+    mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 16);
+  } else {
+    toast("Sua posição ainda não foi obtida.");
+  }
+});
+
+// Item 8: re-renderiza os "há X min" a cada 60 s, sem esperar um snapshot novo.
+setInterval(() => {
+  document.querySelectorAll("#lista-membros .membro").forEach((div) => {
+    const m = membrosCache.get(div.dataset.uid);
+    if (!m) return;
+    const statusEl = div.querySelector(".status");
+    if (statusEl) statusEl.textContent = statusMembro(m);
+  });
+}, 60000);
+
+mostrarTela("auth");
       return;
     }
     const snap = await getDoc(doc(db, "users", user.uid));
@@ -627,7 +785,16 @@ if (auth) {
 async function entrarNoApp() {
   mostrarTela("app");
   iniciarMapa();
-  setTimeout(() => mapa.invalidateSize(), 100);
+  if (mapa) setTimeout(() => mapa.invalidateSize(), 100);
+  // Item 4: se já há última posição salva, centraliza nela e tira o véu;
+  // senão, mostra "Buscando sua localização…" até a primeira leitura.
+  if (mapa && typeof perfil?.lat === "number" && typeof perfil?.lng === "number") {
+    mapa.setView([perfil.lat, perfil.lng], 15);
+    iniciarCompartilhamento.jaCentralizou = true;
+    esconderCarregandoMapa();
+  } else if (mapa) {
+    mostrarCarregandoMapa();
+  }
   atualizarBotaoCompartilhar();
   preencherSalas();
   ouvirFamilia();
@@ -661,14 +828,24 @@ $("form-lugar").addEventListener("submit", async (e) => {
   const nome = $("nome-lugar").value.trim();
   const raio = Math.min(2000, Math.max(50, Number($("raio-lugar").value) || 150));
   if (!nome) return;
-  await addDoc(collection(db, "places"), {
-    familyCode: salaAtual(), name: nome,
-    lat: posicaoAtual.lat, lng: posicaoAtual.lng, radius: raio,
-    ownerUid: usuario.uid, shared: $("publicar-lugar").checked,
-    createdAt: serverTimestamp(),
-  });
-  $("nome-lugar").value = "";
-  toast(`Lugar "${nome}" adicionado.`);
+  // Item 7: desabilita durante o envio para não criar o lugar duas vezes.
+  const btnAdicionar = document.querySelector("#form-lugar button[type=\"submit\"]");
+  if (btnAdicionar) { btnAdicionar.disabled = true; btnAdicionar.textContent = "Adicionando…"; }
+  try {
+    await addDoc(collection(db, "places"), {
+      familyCode: salaAtual(), name: nome,
+      lat: posicaoAtual.lat, lng: posicaoAtual.lng, radius: raio,
+      ownerUid: usuario.uid, shared: $("publicar-lugar").checked,
+      createdAt: serverTimestamp(),
+    });
+    $("nome-lugar").value = "";
+    toast(`Lugar "${nome}" adicionado.`);
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível adicionar o lugar: " + (err?.message || err));
+  } finally {
+    if (btnAdicionar) { btnAdicionar.disabled = false; btnAdicionar.textContent = "Adicionar na minha posição atual"; }
+  }
 });
 
 mostrarTela("auth");
