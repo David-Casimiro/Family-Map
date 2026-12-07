@@ -23,8 +23,11 @@
       <h1>Family Tracker</h1>
     </div>
     <div class="acoes-cabecalho">
-      <button id="btn-config" class="secundario oculto" type="button" aria-label="Configurações">⚙</button>
-      <button id="btn-sair" class="secundario oculto" type="button">Sair</button>
+      <div id="perfil-cabecalho" class="oculto">
+        <img id="foto-cabecalho" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
+        <span id="nome-cabecalho"></span>
+      </div>
+      <button id="btn-menu" class="secundario oculto" type="button" aria-label="Abrir menu" aria-expanded="false">☰</button>
     </div>
   </header>
 
@@ -34,7 +37,7 @@
     <!-- Autenticação -->
     <section id="tela-auth" class="card">
       <h2>Entrar ou criar conta</h2>
-      <p class="pequeno">Use e-mail e senha. Depois, complete seu perfil com nome, foto e o código da família.</p>
+      <p class="pequeno">Use e-mail e senha. Depois, complete seu perfil com nome, foto e o código do mapa.</p>
       <form id="form-auth">
         <label for="email">E-mail</label>
         <input id="email" type="email" required autocomplete="email" />
@@ -53,7 +56,7 @@
       <form id="form-perfil">
         <label for="nome">Nome</label>
         <input id="nome" type="text" required maxlength="60" />
-        <label for="codigo-familia">Código da família</label>
+        <label for="codigo-familia">Código do mapa</label>
         <input id="codigo-familia" type="text" required maxlength="40" placeholder="Ex.: familia-silva" />
         <p class="pequeno">Quem tiver o mesmo código vê sua localização no mapa — e você vê a deles.</p>
         <label for="foto">Foto de perfil (opcional)</label>
@@ -70,13 +73,6 @@
     <section id="tela-app" class="oculto">
       <div class="card">
         <p id="status-localizacao" class="pequeno">Compartilhamento ativo.</p>
-      </div>
-
-      <div class="card barra-sala">
-        <label for="select-sala">Sala</label>
-        <select id="select-sala"></select>
-        <button id="btn-nova-sala" type="button" class="secundario">Nova sala</button>
-        <button id="btn-entrar-sala" type="button" class="secundario">Entrar numa sala</button>
       </div>
 
       <section id="card-configuracoes" class="card oculto">
@@ -125,6 +121,24 @@
       <p>Use apenas com consentimento claro de todos. Cada pessoa pode pausar o compartilhamento quando quiser — nesse caso, fica visível só a última localização registrada dela.</p>
     </footer>
   </main>
+
+  <div id="overlay-menu" class="oculto"></div>
+  <aside id="menu-lateral" aria-label="Menu">
+    <div class="menu-perfil">
+      <img id="foto-menu" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
+      <span id="nome-menu"></span>
+    </div>
+    <nav>
+      <h3>Mapas</h3>
+      <div id="lista-mapas"></div>
+      <button id="btn-novo-mapa" type="button" class="secundario">Novo mapa</button>
+      <button id="btn-entrar-mapa" type="button" class="secundario">Entrar num mapa</button>
+      <button id="btn-editar-perfil" type="button" class="secundario">Editar perfil</button>
+    </nav>
+    <div class="menu-rodape">
+      <button id="btn-sair" type="button" class="secundario">Sair</button>
+    </div>
+  </aside>
 
   <div id="toast" role="status"></div>
 
