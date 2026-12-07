@@ -333,6 +333,7 @@ if (auth) {
         sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
       }, { merge: true });
       compartilhando = true;
+      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, photoURL, sharing: true };
       await entrarNoApp();
     } catch (err) {
       console.error(err);
