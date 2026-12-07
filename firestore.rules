@@ -4,6 +4,11 @@ rules_version = '2';
 // Modelo de dados:
 //   users/{uid}   -> { name, photoURL, familyCode, familyCodes, currentRoom, sharing, lat, lng, updatedAt, consentAt }
 //   places/{id}   -> { familyCode, name, lat, lng, radius, ownerUid, shared }
+//   placeEvents/{id} -> { familyCode, placeId, placeName, uid, userName, tipo, createdAt }
+//     Histórico partilhado de chegadas/saídas. Só o próprio aparelho
+//     escreve os seus eventos (uid == quem assina); ninguém edita nem
+//     apaga o histórico. placeName é guardado no evento para o histórico
+//     sobreviver mesmo que o lugar seja excluído depois.
 // Regras:
 // - Só usuário autenticado lê/escreve.
 // - Cada usuário só edita o próprio documento em users.
@@ -59,6 +64,17 @@ service cloud.firestore {
         && request.resource.data.familyCode != '';
       allow update, delete: if sameFamily(resource.data.familyCode)
         || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // Histórico de chegadas/saídas da família.
+    match /placeEvents/{eventId} {
+      allow get: if sameFamily(resource.data.familyCode);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.familyCode is string
+        && request.resource.data.familyCode != ''
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
     }
   }
 }
