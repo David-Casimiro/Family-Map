@@ -8,7 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
-  collection, query, where, onSnapshot, addDoc, serverTimestamp, arrayUnion,
+  collection, query, where, orderBy, limit, onSnapshot, addDoc, serverTimestamp, arrayUnion,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 // Foto de perfil: salva como imagem pequena (base64) no Firestore,
 // no campo photoURL do usuário — sem usar o Storage (que exige Blaze pago).
@@ -65,6 +65,23 @@ let membrosCache = new Map(); // uid -> dados do membro (item 8: re-render dos "
 let circulosLugares = new Map(); // placeId -> circle
 let abaLugares = "publicados"; // "publicados" | "meus"
 let lugaresAtuais = []; // lugares visíveis na sala atual (publicados + meus privados)
+let pararHistorico = null; // unsubscribe do listener de placeEvents
+let historicoIniciado = false; // ignora o snapshot inicial do histórico (sem toasts)
+let historicoEventos = []; // últimos eventos de chegada/saída do mapa atual
+let modoEscolherLugar = false; // a aguardar um toque no mapa para escolher o local
+let pontoEscolhido = null; // { lat, lng } escolhido no mapa para o novo lugar
+let marcadorPontoEscolhido = null; // marcador temporário do ponto escolhido
+let lugarEmEdicao = null; // lugar aberto no cartão de edição (ou null)
+let enderecoPorUid = new Map(); // uid -> { lat, lng, texto } (cache do endereço)
+let enderecoAbertoUid = null; // uid com o endereço aberto na lista de membros
+let filaEnderecos = []; // pedidos Nominatim à espera (máx. 1/segundo)
+let processandoEndereco = false;
+let ultimoPedidoEndereco = 0;
+const INTERVALO_NOMINATIM_MS = 1100; // limite do Nominatim: 1 pedido/segundo
+const DISTANCIA_ENDERECO_M = 50; // nova morada só volta a pedir se mudou > 50 m
+const RAIO_LUGAR_MINIMO = 50;
+const RAIO_LUGAR_MAXIMO = 2000;
+const RAIO_LUGAR_PADRAO = 150;
 let estadoLugares = {}; // "uid|placeId" -> dentro (true/false)
 try { estadoLugares = JSON.parse(localStorage.getItem("ft-estado-lugares") || "{}"); } catch { estadoLugares = {}; }
 
@@ -181,6 +198,16 @@ function iniciarMapa() {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(mapa);
+  // Adicionar lugar tocando no mapa: registado uma só vez (iniciarMapa só
+  // corre uma vez). Só age em modo de escolha; cliques em marcadores e
+  // popups não chegam aqui (não propagam para o mapa no Leaflet).
+  mapa.on("click", (e) => {
+    if (!modoEscolherLugar) return;
+    pontoEscolhido = { lat: e.latlng.lat, lng: e.latlng.lng };
+    sairModoEscolherLugar();
+    mostrarPontoEscolhido();
+    $("nome-lugar").focus();
+  });
 }
 function marcadorDe(membro, pausado) {
   // Pausado/offline: marcador cinza e translúcido, na última posição salva.
@@ -367,6 +394,7 @@ let pararMembros = null, pararLugares = null;
 function ouvirFamilia() {
   if (pararMembros) pararMembros();
   if (pararLugares) pararLugares();
+  if (pararHistorico) pararHistorico();
   // Limpa marcadores e círculos da sala anterior.
   if (mapa) {
     for (const [, mk] of marcadores) mapa.removeLayer(mk);
@@ -425,8 +453,11 @@ function ouvirFamilia() {
         <div class="info">
           <div class="nome">${m.name || "Sem nome"}${m.uid === usuario.uid ? " (você)" : ""}</div>
           <div class="status">${statusMembro(m)}</div>
+          <div class="endereco oculto"></div>
         </div>`;
-      // Clicar (ou Enter/Espaço) no membro leva o mapa até a localização dele.
+      // Clicar (ou Enter/Espaço) no membro leva o mapa até a localização dele
+      // e mostra o endereço dessa localização (item 5). Sem posição, não há
+      // endereço. O segundo clique no mesmo membro fecha o endereço.
       if (typeof m.lat === "number" && typeof m.lng === "number") {
         div.style.cursor = "pointer";
         div.title = "Ver no mapa";
@@ -436,6 +467,7 @@ function ouvirFamilia() {
             const mk = marcadores.get(m.uid);
             if (mk) mk.openPopup();
           }
+          alternarEnderecoMembro(m);
         };
         div.addEventListener("click", centralizarEmMembro);
         div.addEventListener("keydown", (e) => {
@@ -468,6 +500,8 @@ function ouvirFamilia() {
       }
     }
     podarEstadoLugares(null, vistos); // item 14: sem chaves de quem saiu
+    restaurarEnderecoAberto(); // o snapshot reconstrói as linhas; repõe o endereço aberto
+    renderizarLugares(); // "Quem está lá" muda quando os membros se movem
     if (!snap.size) lista.innerHTML = '<p class="pequeno">Nenhum membro ainda.</p>';
   }, (err) => {
     console.error(err);
@@ -484,11 +518,21 @@ function ouvirFamilia() {
       const ehMeuPrivado = p.shared === false && p.ownerUid === usuario.uid;
       if (!ehPublicado && !ehMeuPrivado) return; // lugar privado de outra pessoa
       lugaresAtuais.push(p);
-      if (!circulosLugares.has(p.id) && mapa) {
-        circulosLugares.set(p.id, L.circle([p.lat, p.lng], {
-          radius: p.radius || 150,
-          color: ehPublicado ? "#2563eb" : "#7c3aed", fillOpacity: 0.12,
-        }).bindPopup(`<strong>${p.name}</strong>${ehPublicado ? "" : "<br>Só para mim"}`).addTo(mapa));
+      if (mapa) {
+        const popup = `<strong>${p.name}</strong>${ehPublicado ? "" : "<br>Só para mim"}`;
+        if (circulosLugares.has(p.id)) {
+          // Lugar editado: atualiza o círculo em vez de criar outro.
+          const c = circulosLugares.get(p.id);
+          c.setLatLng([p.lat, p.lng]);
+          c.setRadius(p.radius || RAIO_LUGAR_PADRAO);
+          c.setStyle({ color: ehPublicado ? "#2563eb" : "#7c3aed" });
+          c.setPopupContent(popup);
+        } else {
+          circulosLugares.set(p.id, L.circle([p.lat, p.lng], {
+            radius: p.radius || RAIO_LUGAR_PADRAO,
+            color: ehPublicado ? "#2563eb" : "#7c3aed", fillOpacity: 0.12,
+          }).bindPopup(popup).addTo(mapa));
+        }
       }
     });
     // Remove círculos de lugares que saíram da sala.
@@ -502,12 +546,28 @@ function ouvirFamilia() {
     console.error(err);
     mostrarErro("Não foi possível carregar os lugares: " + err.message);
   });
+
+  ouvirHistorico();
+}
+
+// Quem está dentro de um lugar agora, pela última posição salva.
+// Inclui quem está pausado (a posição congelada conta) e marca-o como tal.
+function quemEstaEmLugar(p) {
+  const dentro = [];
+  for (const m of membrosCache.values()) {
+    if (typeof m.lat !== "number" || typeof m.lng !== "number") continue;
+    if (distanciaM(m.lat, m.lng, p.lat, p.lng) <= (p.radius || RAIO_LUGAR_PADRAO)) {
+      dentro.push((m.name || "Sem nome") + (m.sharing === false ? " (pausado)" : ""));
+    }
+  }
+  return dentro;
 }
 
 // Renderiza as duas abas de lugares frequentes: Publicados e Meus lugares.
 function renderizarLugares() {
   const pub = $("lista-lugares-publicados");
   const meus = $("lista-lugares-meus");
+  if (!pub || !meus) return;
   pub.innerHTML = "";
   meus.innerHTML = "";
   const publicados = lugaresAtuais.filter((p) => p.shared !== false);
@@ -517,10 +577,32 @@ function renderizarLugares() {
     itens.forEach((p) => {
       const div = document.createElement("div");
       div.className = "lugar";
-      div.innerHTML = `<div class="info"><div class="nome">${p.name}</div><div class="status">Raio de ${p.radius || 150} m${p.shared === false ? " · Só para mim" : ""}</div></div>`;
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.className = "secundario"; btn.textContent = "Excluir";
-      btn.onclick = () => {
+      div.setAttribute("role", "button");
+      div.tabIndex = 0;
+      div.style.cursor = "pointer";
+      div.title = "Ver no mapa";
+      const quem = quemEstaEmLugar(p);
+      div.innerHTML = `<div class="info"><div class="nome">${p.name}</div><div class="status">Raio de ${p.radius || RAIO_LUGAR_PADRAO} m${p.shared === false ? " · Só para mim" : ""}</div><div class="status">Quem está lá: ${quem.length ? quem.join(", ") : "Ninguém agora"}</div></div>`;
+      // Tocar no lugar centraliza o mapa nele e abre o círculo.
+      const centralizarEmLugar = () => {
+        if (!mapa) return;
+        mapa.setView([p.lat, p.lng], 16);
+        const c = circulosLugares.get(p.id);
+        if (c) c.openPopup();
+      };
+      div.addEventListener("click", centralizarEmLugar);
+      div.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); centralizarEmLugar(); }
+      });
+      const acoes = document.createElement("div");
+      acoes.className = "lugar-acoes";
+      const btnEditar = document.createElement("button");
+      btnEditar.type = "button"; btnEditar.className = "secundario"; btnEditar.textContent = "Editar";
+      btnEditar.addEventListener("click", (e) => { e.stopPropagation(); abrirEditarLugar(p); });
+      const btnExcluir = document.createElement("button");
+      btnExcluir.type = "button"; btnExcluir.className = "secundario"; btnExcluir.textContent = "Excluir";
+      btnExcluir.addEventListener("click", (e) => {
+        e.stopPropagation();
         abrirSheet({
           titulo: "Excluir lugar?",
           texto: `Excluir o lugar "${p.name}"?`,
@@ -535,8 +617,10 @@ function renderizarLugares() {
             }
           },
         });
-      };
-      div.appendChild(btn);
+      });
+      acoes.appendChild(btnEditar);
+      acoes.appendChild(btnExcluir);
+      div.appendChild(acoes);
       lista.appendChild(div);
     });
   };
@@ -546,6 +630,218 @@ function renderizarLugares() {
   $("aba-meus").classList.toggle("aba-ativa", abaLugares === "meus");
   pub.classList.toggle("oculto", abaLugares !== "publicados");
   meus.classList.toggle("oculto", abaLugares !== "meus");
+}
+
+// --- Histórico de chegadas/saídas (placeEvents, partilhado) ---
+function renderizarHistorico() {
+  const lista = $("lista-historico");
+  if (!lista) return;
+  lista.innerHTML = "";
+  if (!historicoEventos.length) {
+    lista.innerHTML = '<p class="pequeno">Nenhum movimento ainda.</p>';
+    return;
+  }
+  historicoEventos.forEach((ev) => {
+    const div = document.createElement("div");
+    div.className = "historico-item";
+    const acao = ev.tipo === "entrada" ? "chegou em" : "saiu de";
+    const quando = ev.createdAt && typeof ev.createdAt.toMillis === "function"
+      ? tempoAtras(ev.createdAt) : "agora mesmo";
+    const info = document.createElement("div");
+    info.className = "info";
+    const nome = document.createElement("div");
+    nome.className = "nome";
+    nome.textContent = `${ev.userName || "Alguém"} ${acao} ${ev.placeName || "um lugar"}`;
+    const status = document.createElement("div");
+    status.className = "status";
+    status.textContent = quando;
+    info.appendChild(nome);
+    info.appendChild(status);
+    div.appendChild(info);
+    lista.appendChild(div);
+  });
+}
+
+function ouvirHistorico() {
+  if (pararHistorico) pararHistorico();
+  historicoIniciado = false;
+  historicoEventos = [];
+  renderizarHistorico();
+  const qHistorico = query(
+    collection(db, "placeEvents"),
+    where("familyCode", "==", salaAtual()),
+    orderBy("createdAt", "desc"),
+    limit(20),
+  );
+  pararHistorico = onSnapshot(qHistorico, (snap) => {
+    const adicionados = [];
+    snap.docChanges().forEach((ch) => {
+      if (ch.type === "added") adicionados.push({ id: ch.doc.id, ...ch.doc.data() });
+    });
+    historicoEventos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderizarHistorico();
+    // O snapshot inicial traz o histórico existente: sem toasts por ele.
+    if (!historicoIniciado) { historicoIniciado = true; return; }
+    // Toasts só para os outros: os meus já vêm de checarLugares().
+    adicionados.forEach((ev) => {
+      if (ev.uid !== usuario?.uid) {
+        toast(`${ev.userName || "Alguém"} ${ev.tipo === "entrada" ? "chegou em" : "saiu de"} ${ev.placeName || "um lugar"}.`);
+      }
+    });
+  }, (err) => {
+    console.error(err);
+    mostrarErro("Não foi possível carregar o histórico: " + err.message);
+  });
+}
+
+// --- Editar lugar (cartão #card-editar-lugar) ---
+function abrirEditarLugar(p) {
+  lugarEmEdicao = p;
+  $("editar-nome-lugar").value = p.name || "";
+  $("editar-raio-lugar").value = p.radius || RAIO_LUGAR_PADRAO;
+  $("editar-publicar-lugar").checked = p.shared !== false;
+  $("card-editar-lugar").classList.remove("oculto");
+  $("card-editar-lugar").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("editar-nome-lugar").focus();
+}
+function fecharEditarLugar() {
+  lugarEmEdicao = null;
+  $("card-editar-lugar").classList.add("oculto");
+}
+
+// --- Adicionar lugar tocando no mapa ---
+function entrarModoEscolherLugar() {
+  modoEscolherLugar = true;
+  $("map").classList.add("escolhendo-lugar");
+  $("btn-escolher-lugar-no-mapa").textContent = "Cancelar escolha no mapa";
+  toast("Toque no mapa onde fica o lugar.");
+}
+function sairModoEscolherLugar() {
+  modoEscolherLugar = false;
+  $("map").classList.remove("escolhendo-lugar");
+  $("btn-escolher-lugar-no-mapa").textContent = "Adicionar lugar no mapa";
+}
+function mostrarPontoEscolhido() {
+  if (!pontoEscolhido) return;
+  if (marcadorPontoEscolhido && mapa) mapa.removeLayer(marcadorPontoEscolhido);
+  marcadorPontoEscolhido = L.circleMarker([pontoEscolhido.lat, pontoEscolhido.lng], {
+    radius: 8, color: "#2563eb", fillColor: "#2563eb", fillOpacity: 0.8,
+  }).addTo(mapa);
+  $("ponto-escolhido").classList.remove("oculto");
+  atualizarTextoBotaoAdicionar();
+}
+function limparPontoEscolhido() {
+  pontoEscolhido = null;
+  if (marcadorPontoEscolhido && mapa) mapa.removeLayer(marcadorPontoEscolhido);
+  marcadorPontoEscolhido = null;
+  $("ponto-escolhido").classList.add("oculto");
+  atualizarTextoBotaoAdicionar();
+}
+function atualizarTextoBotaoAdicionar() {
+  const btn = document.querySelector("#form-lugar button[type=\"submit\"]");
+  if (btn) btn.textContent = pontoEscolhido ? "Adicionar neste local" : "Adicionar na minha posição atual";
+}
+
+// --- Endereço do membro (item 5: Nominatim, só ao clicar) ---
+function formatarEnderecoNominatim(dados) {
+  const a = dados?.address || {};
+  const rua = [a.road, a.house_number].filter(Boolean).join(", ");
+  const bairro = a.suburb || a.neighbourhood || a.district || "";
+  const cidade = a.city || a.town || a.village || a.municipality || "";
+  const uf = (a["ISO3166-2-lvl4"] || "").replace("BR-", "") || a.state_code || "";
+  const partes = [];
+  if (rua) partes.push(rua);
+  const local = [bairro, cidade].filter(Boolean).join(", ");
+  if (local) partes.push(local);
+  let texto = partes.join(" – ");
+  if (uf) texto += ` – ${uf}`;
+  if (!texto && dados?.display_name) {
+    texto = dados.display_name.split(",").slice(0, 4).join(",").trim();
+  }
+  return texto || "";
+}
+function elementoEndereco(uid) {
+  return document.querySelector(`#lista-membros .membro[data-uid="${uid}"] .endereco`);
+}
+function alternarEnderecoMembro(m) {
+  // Segundo clique no mesmo membro fecha o endereço.
+  if (enderecoAbertoUid === m.uid) {
+    enderecoAbertoUid = null;
+    const el = elementoEndereco(m.uid);
+    if (el) { el.textContent = ""; el.classList.add("oculto"); }
+    return;
+  }
+  // Clicar noutro membro fecha o anterior e abre o novo.
+  if (enderecoAbertoUid) {
+    const anterior = elementoEndereco(enderecoAbertoUid);
+    if (anterior) { anterior.textContent = ""; anterior.classList.add("oculto"); }
+  }
+  enderecoAbertoUid = m.uid;
+  const el = elementoEndereco(m.uid);
+  const cache = enderecoPorUid.get(m.uid);
+  if (cache && distanciaM(cache.lat, cache.lng, m.lat, m.lng) <= DISTANCIA_ENDERECO_M) {
+    if (el) { el.textContent = cache.texto; el.classList.remove("oculto"); }
+    return;
+  }
+  if (el) { el.textContent = "Buscando endereço…"; el.classList.remove("oculto"); }
+  buscarEndereco(m);
+}
+function restaurarEnderecoAberto() {
+  // O snapshot de membros reconstrói as linhas e apaga o endereço visível;
+  // repõe-no a partir da cache (sem novo pedido se a posição não mudou).
+  if (!enderecoAbertoUid) return;
+  const m = membrosCache.get(enderecoAbertoUid);
+  if (!m || typeof m.lat !== "number" || typeof m.lng !== "number") {
+    enderecoAbertoUid = null;
+    return;
+  }
+  const el = elementoEndereco(m.uid);
+  if (!el) return;
+  const cache = enderecoPorUid.get(m.uid);
+  if (cache && distanciaM(cache.lat, cache.lng, m.lat, m.lng) <= DISTANCIA_ENDERECO_M) {
+    el.textContent = cache.texto;
+  } else {
+    el.textContent = "Buscando endereço…";
+    buscarEndereco(m);
+  }
+  el.classList.remove("oculto");
+}
+function buscarEndereco(membro) {
+  // Sem duplicados na fila: o snapshot de membros pode pedir o mesmo
+  // endereço várias vezes enquanto a posição se move.
+  if (filaEnderecos.some((f) => f.uid === membro.uid)) return;
+  filaEnderecos.push(membro);
+  processarFilaEnderecos();
+}
+async function processarFilaEnderecos() {
+  if (processandoEndereco) return;
+  processandoEndereco = true;
+  while (filaEnderecos.length) {
+    const espera = INTERVALO_NOMINATIM_MS - (Date.now() - ultimoPedidoEndereco);
+    if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+    const membro = filaEnderecos.shift();
+    if (!membro) break;
+    ultimoPedidoEndereco = Date.now();
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${membro.lat}&lon=${membro.lng}&zoom=18&addressdetails=1&accept-language=pt-BR`;
+      const resp = await fetch(url, { headers: { "Accept-Language": "pt-BR" } });
+      if (!resp.ok) throw new Error("Nominatim " + resp.status);
+      const dados = await resp.json();
+      const texto = formatarEnderecoNominatim(dados) || "Endereço não disponível";
+      enderecoPorUid.set(membro.uid, { lat: membro.lat, lng: membro.lng, texto });
+      if (enderecoAbertoUid === membro.uid) {
+        const el = elementoEndereco(membro.uid);
+        if (el) el.textContent = texto;
+      }
+    } catch (err) {
+      console.error(err);
+      if (enderecoAbertoUid === membro.uid) {
+        const el = elementoEndereco(membro.uid);
+        if (el) el.textContent = "Endereço não disponível";
+      }
+    }
+  }
+  processandoEndereco = false;
 }
 
 // Item 14: remove do estadoLugares (localStorage) as chaves de lugares ou
@@ -566,16 +862,32 @@ function podarEstadoLugares(idsLugares, uidsMembros) {
 }
 
 // Chegada/saída de lugares frequentes (detecção no cliente).
+// Anti-duplicado: só o próprio aparelho deteta e regista os SEUS
+// movimentos. Os movimentos dos outros chegam pelo histórico (placeEvents)
+// e dão toast lá — aqui não se escreve nem se avisa por eles.
 function checarLugares(membro) {
   if (typeof membro.lat !== "number") return;
+  if (!usuario || membro.uid !== usuario.uid) return;
   for (const [id, circulo] of circulosLugares) {
     const centro = circulo.getLatLng();
     const dentro = distanciaM(membro.lat, membro.lng, centro.lat, centro.lng) <= circulo.getRadius();
     const chave = `${membro.uid}|${id}`;
     const antes = estadoLugares[chave];
     if (antes !== undefined && antes !== dentro) {
-      const nomeLugar = circulo.getPopup()?.getContent()?.replace(/<[^>]+>/g, "") || "um lugar";
+      const lugar = lugaresAtuais.find((p) => p.id === id);
+      const nomeLugar = lugar?.name || circulo.getPopup()?.getContent()?.replace(/<[^>]+>/g, "") || "um lugar";
+      const tipo = dentro ? "entrada" : "saida";
       toast(`${membro.name} ${dentro ? "chegou em" : "saiu de"} ${nomeLugar}.`);
+      // Regista no histórico partilhado (placeName guardado para o
+      // histórico sobreviver mesmo que o lugar seja excluído depois).
+      addDoc(collection(db, "placeEvents"), {
+        familyCode: salaAtual(), placeId: id, placeName: nomeLugar,
+        uid: membro.uid, userName: membro.name || "Sem nome", tipo,
+        createdAt: serverTimestamp(),
+      }).catch((err) => {
+        console.error(err);
+        mostrarErro("Não foi possível registrar o movimento: " + (err?.message || err));
+      });
     }
     estadoLugares[chave] = dentro;
   }
@@ -693,10 +1005,12 @@ if (auth) {
   $("sheet-entrada").addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); $("sheet-confirmar").click(); }
   });
-  // Item 10: Esc fecha o sheet primeiro; senão, fecha o menu lateral.
+  // Item 10: Esc fecha o sheet primeiro, depois o cartão de editar lugar;
+  // senão, fecha o menu lateral.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!$("sheet").classList.contains("oculto")) { fecharSheet(); return; }
+    if (!$("card-editar-lugar").classList.contains("oculto")) { fecharEditarLugar(); return; }
     if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
   });
   // Editar perfil: abre o cartão de configurações existente.
@@ -850,9 +1164,11 @@ async function alternarCompartilhamento() {
 
 $("form-lugar").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!posicaoAtual) { toast("Aguarde sua posição ser obtida para adicionar o lugar."); return; }
+  // Ponto escolhido no mapa tem prioridade; senão, a posição atual.
+  const ponto = pontoEscolhido || posicaoAtual;
+  if (!ponto) { toast("Aguarde sua posição ser obtida para adicionar o lugar."); return; }
   const nome = $("nome-lugar").value.trim();
-  const raio = Math.min(2000, Math.max(50, Number($("raio-lugar").value) || 150));
+  const raio = Math.min(RAIO_LUGAR_MAXIMO, Math.max(RAIO_LUGAR_MINIMO, Number($("raio-lugar").value) || RAIO_LUGAR_PADRAO));
   if (!nome) return;
   // Item 7: desabilita durante o envio para não criar o lugar duas vezes.
   const btnAdicionar = document.querySelector("#form-lugar button[type=\"submit\"]");
@@ -860,17 +1176,52 @@ $("form-lugar").addEventListener("submit", async (e) => {
   try {
     await addDoc(collection(db, "places"), {
       familyCode: salaAtual(), name: nome,
-      lat: posicaoAtual.lat, lng: posicaoAtual.lng, radius: raio,
+      lat: ponto.lat, lng: ponto.lng, radius: raio,
       ownerUid: usuario.uid, shared: $("publicar-lugar").checked,
       createdAt: serverTimestamp(),
     });
     $("nome-lugar").value = "";
+    limparPontoEscolhido();
     toast(`Lugar "${nome}" adicionado.`);
   } catch (err) {
     console.error(err);
     mostrarErro("Não foi possível adicionar o lugar: " + (err?.message || err));
   } finally {
-    if (btnAdicionar) { btnAdicionar.disabled = false; btnAdicionar.textContent = "Adicionar na minha posição atual"; }
+    if (btnAdicionar) { btnAdicionar.disabled = false; atualizarTextoBotaoAdicionar(); }
+  }
+});
+
+// Adicionar lugar tocando no mapa: entra/sai do modo de escolha.
+$("btn-escolher-lugar-no-mapa").addEventListener("click", () => {
+  if (modoEscolherLugar) { sairModoEscolherLugar(); return; }
+  if (pontoEscolhido) { limparPontoEscolhido(); return; } // segundo toque cancela o ponto
+  entrarModoEscolherLugar();
+});
+$("btn-limpar-ponto-escolhido").addEventListener("click", () => {
+  limparPontoEscolhido();
+  if (modoEscolherLugar) sairModoEscolherLugar();
+});
+
+// Editar lugar: salvar/cancelar do cartão #card-editar-lugar.
+$("btn-cancelar-editar-lugar").addEventListener("click", fecharEditarLugar);
+$("btn-salvar-editar-lugar").addEventListener("click", async () => {
+  if (!lugarEmEdicao) return;
+  const nome = $("editar-nome-lugar").value.trim();
+  if (!nome) { mostrarErro("Digite um nome para o lugar."); return; }
+  const raio = Math.min(RAIO_LUGAR_MAXIMO, Math.max(RAIO_LUGAR_MINIMO, Number($("editar-raio-lugar").value) || RAIO_LUGAR_PADRAO));
+  const btn = $("btn-salvar-editar-lugar");
+  btn.disabled = true; btn.textContent = "Salvando…";
+  try {
+    await updateDoc(doc(db, "places", lugarEmEdicao.id), {
+      name: nome, radius: raio, shared: $("editar-publicar-lugar").checked,
+    });
+    toast(`Lugar "${nome}" atualizado.`);
+    fecharEditarLugar();
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível salvar o lugar: " + (err?.message || err));
+  } finally {
+    btn.disabled = false; btn.textContent = "Salvar";
   }
 });
 
@@ -892,6 +1243,8 @@ setInterval(() => {
     const statusEl = div.querySelector(".status");
     if (statusEl) statusEl.textContent = statusMembro(m);
   });
+  // "Quem está lá" também é recalculado aqui, sem esperar um snapshot novo.
+  renderizarLugares();
 }, 60000);
 
 mostrarTela("auth");
