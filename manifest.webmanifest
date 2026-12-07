@@ -1,0 +1,14 @@
+{
+  "name": "Family Tracker",
+  "short_name": "Family Tracker",
+  "description": "Localização familiar em tempo real.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    { "src": "./assets/default-avatar.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
