@@ -99,8 +99,35 @@ function mostrarTela(nome) {
   $("tela-auth").classList.toggle("oculto", nome !== "auth");
   $("tela-perfil").classList.toggle("oculto", nome !== "perfil");
   $("tela-app").classList.toggle("oculto", nome !== "app");
-  $("btn-sair").classList.toggle("oculto", nome === "auth");
-  $("btn-config").classList.toggle("oculto", nome !== "app");
+  $("perfil-cabecalho").classList.toggle("oculto", nome !== "app");
+  $("btn-menu").classList.toggle("oculto", nome !== "app");
+  if (nome !== "app") fecharMenu();
+}
+
+// Foto e nome do usuário no cabeçalho e no topo do menu lateral.
+function atualizarPerfilCabecalho() {
+  const foto = perfil?.photoURL || "./assets/default-avatar.svg";
+  const nome = perfil?.name || "";
+  $("foto-cabecalho").src = foto;
+  $("nome-cabecalho").textContent = nome;
+  $("foto-menu").src = foto;
+  $("nome-menu").textContent = nome;
+}
+
+// Menu lateral (drawer) pela direita.
+function abrirMenu() {
+  $("menu-lateral").classList.add("aberto");
+  $("overlay-menu").classList.remove("oculto");
+  $("btn-menu").setAttribute("aria-expanded", "true");
+}
+function fecharMenu() {
+  $("menu-lateral").classList.remove("aberto");
+  $("overlay-menu").classList.add("oculto");
+  $("btn-menu").setAttribute("aria-expanded", "false");
+}
+function alternarMenu() {
+  if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
+  else abrirMenu();
 }
 
 // --- Mapa ---
@@ -183,16 +210,21 @@ function normalizarSala(nome) {
   return String(nome || "").trim().toLowerCase().replace(/\s+/g, "-");
 }
 function preencherSalas() {
-  const select = $("select-sala");
+  const lista = $("lista-mapas");
   const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
-  select.innerHTML = "";
+  lista.innerHTML = "";
   salas.forEach((s) => {
-    const opt = document.createElement("option");
-    opt.value = s;
-    opt.textContent = s;
-    select.appendChild(opt);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secundario mapa-item" + (s === salaAtual() ? " mapa-atual" : "");
+    btn.textContent = s;
+    btn.addEventListener("click", async () => {
+      await trocarSala(s);
+      fecharMenu();
+    });
+    lista.appendChild(btn);
   });
-  select.value = salaAtual();
+  atualizarPerfilCabecalho();
 }
 async function trocarSala(nova) {
   nova = normalizarSala(nova);
@@ -202,10 +234,10 @@ async function trocarSala(nova) {
     perfil = { ...perfil, currentRoom: nova, familyCode: nova };
     preencherSalas();
     ouvirFamilia();
-    toast(`Sala "${nova}" aberta.`);
+    toast(`Mapa "${nova}" aberto.`);
   } catch (err) {
     console.error(err);
-    mostrarErro("Não foi possível trocar de sala: " + (err?.message || err));
+    mostrarErro("Não foi possível trocar de mapa: " + (err?.message || err));
   }
 }
 async function adicionarSala(nova) {
@@ -222,10 +254,10 @@ async function adicionarSala(nova) {
     };
     preencherSalas();
     ouvirFamilia();
-    toast(`Sala "${nova}" aberta.`);
+    toast(`Mapa "${nova}" aberto.`);
   } catch (err) {
     console.error(err);
-    mostrarErro("Não foi possível entrar na sala: " + (err?.message || err));
+    mostrarErro("Não foi possível entrar no mapa: " + (err?.message || err));
   }
 }
 
@@ -461,9 +493,70 @@ if (auth) {
     }
   });
   $("btn-sair").addEventListener("click", async () => {
+    fecharMenu();
     pararCompartilhamento();
     await signOut(auth);
   });
+
+  // Menu lateral (drawer): hambúrguer, overlay, mapas e editar perfil.
+  $("btn-menu").addEventListener("click", alternarMenu);
+  $("overlay-menu").addEventListener("click", fecharMenu);
+  $("btn-novo-mapa").addEventListener("click", async () => {
+    const nome = prompt("Nome do novo mapa (ex.: benjamim):");
+    if (nome === null) return;
+    if (!normalizarSala(nome)) { toast("Digite um nome para o mapa."); return; }
+    await adicionarSala(nome);
+    fecharMenu();
+  });
+  $("btn-entrar-mapa").addEventListener("click", async () => {
+    const codigo = prompt("Código do mapa para entrar (ex.: benjamim):");
+    if (codigo === null) return;
+    if (!normalizarSala(codigo)) { toast("Digite o código do mapa."); return; }
+    await adicionarSala(codigo);
+    fecharMenu();
+  });
+  // Editar perfil: abre o cartão de configurações existente.
+  $("btn-editar-perfil").addEventListener("click", () => {
+    fecharMenu();
+    const card = $("card-configuracoes");
+    const abrindo = card.classList.contains("oculto");
+    if (abrindo && perfil) {
+      $("config-nome").value = perfil.name || "";
+      $("config-foto-atual").src = perfil.photoURL || "./assets/default-avatar.svg";
+    }
+    card.classList.toggle("oculto");
+  });
+  $("btn-salvar-config").addEventListener("click", async () => {
+    const nome = $("config-nome").value.trim();
+    if (!nome) { mostrarErro("Digite um nome."); return; }
+    let photoURL = perfil?.photoURL || "";
+    const arquivo = $("config-foto").files[0];
+    if (arquivo) {
+      try {
+        photoURL = await fotoParaDataURL(arquivo);
+      } catch (err) {
+        mostrarErro("Não foi possível processar a foto. Tente outra imagem.");
+        return;
+      }
+    }
+    const btn = $("btn-salvar-config");
+    btn.disabled = true; btn.textContent = "Salvando...";
+    try {
+      await updateDoc(doc(db, "users", usuario.uid), { name: nome, photoURL, updatedAt: serverTimestamp() });
+      perfil = { ...perfil, name: nome, photoURL };
+      atualizarPerfilCabecalho();
+      $("card-configuracoes").classList.add("oculto");
+      toast("Configurações salvas.");
+    } catch (err) {
+      console.error(err);
+      mostrarErro("Não foi possível salvar as configurações: " + (err?.message || err));
+    } finally {
+      btn.disabled = false; btn.textContent = "Salvar configurações";
+    }
+  });
+  // Abas de lugares frequentes.
+  $("aba-publicados").addEventListener("click", () => { abaLugares = "publicados"; renderizarLugares(); });
+  $("aba-meus").addEventListener("click", () => { abaLugares = "meus"; renderizarLugares(); });
 
   $("form-perfil").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -507,71 +600,7 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       perfil = null;
-      // Registra o service worker para instalar o site como app (PWA).
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch((err) => console.error("SW:", err));
-  });
-}
-
-// --- Configurações (engrenagem no cabeçalho, Recurso 2) ---
-$("btn-config").addEventListener("click", () => {
-  const card = $("card-configuracoes");
-  const abrindo = card.classList.contains("oculto");
-  if (abrindo && perfil) {
-    $("config-nome").value = perfil.name || "";
-    $("config-foto-atual").src = perfil.photoURL || "./assets/default-avatar.svg";
-  }
-  card.classList.toggle("oculto");
-});
-$("btn-salvar-config").addEventListener("click", async () => {
-  const nome = $("config-nome").value.trim();
-  if (!nome) { mostrarErro("Digite um nome."); return; }
-  let photoURL = perfil?.photoURL || "";
-  const arquivo = $("config-foto").files[0];
-  if (arquivo) {
-    try {
-      photoURL = await fotoParaDataURL(arquivo);
-    } catch (err) {
-      mostrarErro("Não foi possível processar a foto. Tente outra imagem.");
-      return;
-    }
-  }
-  const btn = $("btn-salvar-config");
-  btn.disabled = true; btn.textContent = "Salvando...";
-  try {
-    await updateDoc(doc(db, "users", usuario.uid), { name: nome, photoURL, updatedAt: serverTimestamp() });
-    perfil = { ...perfil, name: nome, photoURL };
-    $("card-configuracoes").classList.add("oculto");
-    toast("Configurações salvas.");
-  } catch (err) {
-    console.error(err);
-    mostrarErro("Não foi possível salvar as configurações: " + (err?.message || err));
-  } finally {
-    btn.disabled = false; btn.textContent = "Salvar configurações";
-  }
-});
-
-// --- Salas: trocar, criar, entrar (Recurso 3) ---
-$("select-sala").addEventListener("change", (e) => trocarSala(e.target.value));
-$("btn-nova-sala").addEventListener("click", async () => {
-  const nome = prompt("Nome da nova sala (ex.: benjamim):");
-  if (nome === null) return;
-  if (!normalizarSala(nome)) { toast("Digite um nome para a sala."); return; }
-  await adicionarSala(nome);
-});
-$("btn-entrar-sala").addEventListener("click", async () => {
-  const codigo = prompt("Código da sala para entrar (ex.: benjamim):");
-  if (codigo === null) return;
-  if (!normalizarSala(codigo)) { toast("Digite o código da sala."); return; }
-  await adicionarSala(codigo);
-});
-
-// --- Abas de lugares frequentes (Recurso 4) ---
-$("aba-publicados").addEventListener("click", () => { abaLugares = "publicados"; renderizarLugares(); });
-$("aba-meus").addEventListener("click", () => { abaLugares = "meus"; renderizarLugares(); });
-
-mostrarTela("auth");
+      mostrarTela("auth");
       return;
     }
     const snap = await getDoc(doc(db, "users", user.uid));
@@ -643,3 +672,10 @@ $("form-lugar").addEventListener("submit", async (e) => {
 });
 
 mostrarTela("auth");
+
+// Registra o service worker para instalar o site como app (PWA).
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((err) => console.error("SW:", err));
+  });
+}
