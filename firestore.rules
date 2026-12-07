@@ -2,12 +2,15 @@ rules_version = '2';
 
 // Family Tracker — regras do Cloud Firestore
 // Modelo de dados:
-//   users/{uid}   -> { name, photoURL, familyCode, sharing, lat, lng, updatedAt, consentAt }
-//   places/{id}   -> { familyCode, name, lat, lng, radius }
+//   users/{uid}   -> { name, photoURL, familyCode, familyCodes, currentRoom, sharing, lat, lng, updatedAt, consentAt }
+//   places/{id}   -> { familyCode, name, lat, lng, radius, ownerUid, shared }
 // Regras:
 // - Só usuário autenticado lê/escreve.
 // - Cada usuário só edita o próprio documento em users.
 // - Lugares e localizações só são visíveis para quem tem o mesmo familyCode.
+// - Salas: familyCodes é a lista de salas do usuário e currentRoom a sala
+//   aberta; familyCode é mantido igual a currentRoom por compatibilidade.
+// - Lugares privados (shared == false) só aparecem para o dono (ownerUid).
 //
 // ATENÇÃO: o Firestore não consegue provar que uma consulta (query com
 // where familyCode == ...) satisfaz uma regra que usa get() em outro
@@ -54,7 +57,8 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.resource.data.familyCode is string
         && request.resource.data.familyCode != '';
-      allow update, delete: if sameFamily(resource.data.familyCode);
+      allow update, delete: if sameFamily(resource.data.familyCode)
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
     }
   }
 }
