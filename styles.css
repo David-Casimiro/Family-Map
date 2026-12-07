@@ -161,15 +161,31 @@ button.pausado { background: var(--verde); }
   #toast { background: #e2e8f0; color: #0f172a; }
 }
 
-/* Barra de salas */
-.barra-sala { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-.barra-sala label { margin: 0; font-weight: 600; }
-.barra-sala select { flex: 1; min-width: 120px; }
-.barra-sala button { width: auto; margin-top: 0; }
-
-/* Ações do cabeçalho (engrenagem + sair) */
+/* Ações do cabeçalho (perfil + hambúrguer) */
 .acoes-cabecalho { display: flex; gap: 0.5rem; align-items: center; }
-#btn-config { width: auto; padding: 0.5rem 0.7rem; font-size: 1rem; margin-top: 0; }
+#btn-menu { width: auto; padding: 0.5rem 0.8rem; font-size: 1.25rem; line-height: 1; margin-top: 0; flex-shrink: 0; }
+
+/* Perfil no cabeçalho */
+#perfil-cabecalho { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+#foto-cabecalho { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255, 255, 255, 0.7); flex-shrink: 0; }
+#nome-cabecalho { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+
+/* Menu lateral (drawer) pela direita + overlay */
+#overlay-menu { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); z-index: 3000; }
+#menu-lateral { position: fixed; top: 0; right: 0; bottom: 0; width: 280px; max-width: 85vw; background: var(--cartao); color: var(--texto); z-index: 3001; transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; box-shadow: -2px 0 12px rgba(0, 0, 0, 0.25); }
+#menu-lateral.aberto { transform: translateX(0); }
+.menu-perfil { display: flex; align-items: center; gap: 0.75rem; padding: 1rem; border-bottom: 1px solid var(--borda); }
+#foto-menu { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+#nome-menu { font-weight: 700; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; }
+#menu-lateral nav { flex: 1; overflow-y: auto; padding: 1rem; }
+#menu-lateral nav h3 { margin: 0 0 0.5rem; }
+#lista-mapas { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+#lista-mapas .mapa-item { text-align: left; margin-top: 0; }
+#lista-mapas .mapa-item.mapa-atual { background: var(--azul); color: #fff; }
+#menu-lateral nav > button { margin-top: 0.5rem; }
+.menu-rodape { padding: 1rem; border-top: 1px solid var(--borda); }
+.menu-rodape button { margin-top: 0; }
+#menu-lateral #btn-sair { width: 100%; padding: 0.75rem 1rem; font-size: 1rem; }
 
 /* Configurações: foto atual */
 #config-foto-atual { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; margin-bottom: 0.5rem; }
