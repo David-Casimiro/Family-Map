@@ -1,0 +1,26 @@
+// Family Tracker — regras do Cloud Storage
+// Fotos de perfil: cada usuário só envia/lê a foto dele e das pessoas
+// da mesma família (a checagem de família é feita no app; aqui o
+// limite é por pasta do usuário e tamanho/tipo do arquivo).
+
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Foto de perfil: profile-photos/{uid}/foto.jpg
+    match /profile-photos/{uid}/{fileName} {
+      // Só o dono envia/apaga a própria foto (máx. 5 MB, só imagem).
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      // Qualquer usuário logado pode ver (o app só mostra a família).
+      allow read: if request.auth != null;
+    }
+
+    // Qualquer outro caminho: negado por padrão.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
