@@ -4,7 +4,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
-  createUserWithEmailAndPassword, signOut,
+  createUserWithEmailAndPassword, sendPasswordResetEmail, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
@@ -261,6 +261,21 @@ if (auth) {
       toast("Conta criada! Complete seu perfil.");
     } catch (err) {
       $("erro-auth").textContent = "Não foi possível criar a conta (e-mail já usado ou senha fraca).";
+      console.error(err);
+    }
+  });
+  $("btn-esqueci-senha").addEventListener("click", async () => {
+    const email = $("email").value.trim();
+    if (!email) {
+      $("erro-auth").textContent = "Digite seu e-mail acima para receber o link de redefinição de senha.";
+      return;
+    }
+    $("erro-auth").textContent = "";
+    try {
+      await sendPasswordResetEmail(auth, email);
+      toast("E-mail de redefinição enviado! Verifique sua caixa de entrada.");
+    } catch (err) {
+      $("erro-auth").textContent = "Não foi possível enviar o e-mail de redefinição. Verifique o e-mail digitado.";
       console.error(err);
     }
   });
