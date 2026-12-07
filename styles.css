@@ -160,3 +160,21 @@ button.pausado { background: var(--verde); }
   #banner-erro { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
   #toast { background: #e2e8f0; color: #0f172a; }
 }
+
+/* Barra de salas */
+.barra-sala { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.barra-sala label { margin: 0; font-weight: 600; }
+.barra-sala select { flex: 1; min-width: 120px; }
+.barra-sala button { width: auto; margin-top: 0; }
+
+/* Ações do cabeçalho (engrenagem + sair) */
+.acoes-cabecalho { display: flex; gap: 0.5rem; align-items: center; }
+#btn-config { width: auto; padding: 0.5rem 0.7rem; font-size: 1rem; margin-top: 0; }
+
+/* Configurações: foto atual */
+#config-foto-atual { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; margin-bottom: 0.5rem; }
+
+/* Abas de lugares frequentes */
+.abas { display: flex; gap: 0.5rem; margin: 0.75rem 0 0.25rem; }
+.abas button { flex: 1; margin-top: 0; }
+.abas button.aba-ativa { background: var(--azul); color: #fff; }
