@@ -204,6 +204,20 @@ function ouvirFamilia() {
           }
         });
       }
+      // Botão Pausar/Retomar ao lado do próprio nome.
+      if (m.uid === usuario.uid) {
+        const btnPausar = document.createElement("button");
+        btnPausar.type = "button";
+        btnPausar.className = "secundario btn-pausar-membro";
+        btnPausar.textContent = compartilhando ? "Pausar" : "Retomar";
+        btnPausar.classList.toggle("pausado", !compartilhando);
+        btnPausar.classList.toggle("perigo", compartilhando);
+        btnPausar.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          await alternarCompartilhamento();
+        });
+        div.appendChild(btnPausar);
+      }
       lista.appendChild(div);
     });
     // Remove marcadores de quem saiu da família.
@@ -385,23 +399,25 @@ async function entrarNoApp() {
 }
 
 function atualizarBotaoCompartilhar() {
-  const btn = $("btn-compartilhar");
-  btn.textContent = compartilhando ? "Pausar compartilhamento" : "Retomar compartilhamento";
-  btn.classList.toggle("pausado", !compartilhando);
-  btn.classList.toggle("perigo", compartilhando);
+  const btn = document.querySelector(".btn-pausar-membro");
+  if (btn) {
+    btn.textContent = compartilhando ? "Pausar" : "Retomar";
+    btn.classList.toggle("pausado", !compartilhando);
+    btn.classList.toggle("perigo", compartilhando);
+  }
   $("status-localizacao").textContent = compartilhando
     ? "Compartilhamento ativo."
     : "Compartilhamento pausado — você não aparece no mapa dos outros.";
 }
 
-$("btn-compartilhar").addEventListener("click", async () => {
+async function alternarCompartilhamento() {
   compartilhando = !compartilhando;
   atualizarBotaoCompartilhar();
   if (usuario) {
     await updateDoc(doc(db, "users", usuario.uid), { sharing: compartilhando, updatedAt: serverTimestamp() });
   }
   toast(compartilhando ? "Compartilhamento retomado." : "Compartilhamento pausado.");
-});
+}
 
 $("form-lugar").addEventListener("submit", async (e) => {
   e.preventDefault();
