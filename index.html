@@ -75,6 +75,22 @@
         <button id="btn-salvar-config" type="button">Salvar configurações</button>
       </section>
 
+      <section id="card-editar-lugar" class="card oculto">
+        <h2>Editar lugar</h2>
+        <label for="editar-nome-lugar">Nome</label>
+        <input id="editar-nome-lugar" type="text" required maxlength="60" />
+        <label for="editar-raio-lugar">Raio (metros)</label>
+        <input id="editar-raio-lugar" type="number" min="50" max="2000" step="50" value="150" />
+        <label class="consentimento">
+          <input id="editar-publicar-lugar" type="checkbox" />
+          Publicar para a família
+        </label>
+        <div class="sheet-botoes">
+          <button id="btn-cancelar-editar-lugar" type="button" class="secundario">Cancelar</button>
+          <button id="btn-salvar-editar-lugar" type="button">Salvar</button>
+        </div>
+      </section>
+
       <div class="grade">
         <div class="mapa-envoltorio">
           <div id="map" aria-label="Mapa com a localização da família"></div>
@@ -99,6 +115,8 @@
                 Publicar para a família
               </label>
               <button type="submit">Adicionar na minha posição atual</button>
+              <button id="btn-escolher-lugar-no-mapa" type="button" class="secundario">Adicionar lugar no mapa</button>
+              <div id="ponto-escolhido" class="pequeno oculto">Local escolhido no mapa. <button id="btn-limpar-ponto-escolhido" type="button" class="secundario">Limpar</button></div>
             </form>
             <div class="abas" role="tablist">
               <button id="aba-publicados" type="button" class="secundario aba-ativa">Publicados</button>
@@ -106,6 +124,10 @@
             </div>
             <div id="lista-lugares-publicados"></div>
             <div id="lista-lugares-meus" class="oculto"></div>
+            <section aria-label="Histórico de lugares">
+              <h3>Últimos movimentos</h3>
+              <div id="lista-historico"><p class="pequeno">Nenhum movimento ainda.</p></div>
+            </section>
           </section>
         </div>
       </div>
