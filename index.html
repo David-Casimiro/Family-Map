@@ -15,6 +15,7 @@
   <header>
     <div>
       <h1>Family Tracker</h1>
+      <p id="status-conexao" class="status-conexao" role="status">Verificando conexão…</p>
     </div>
     <div class="acoes-cabecalho">
       <div id="perfil-cabecalho" class="oculto">
@@ -73,6 +74,16 @@
         <label for="config-foto">Foto de perfil</label>
         <input id="config-foto" type="file" accept="image/*" />
         <button id="btn-salvar-config" type="button">Salvar configurações</button>
+      </section>
+
+      <section id="card-diagnostico" class="card oculto">
+        <h2>Diagnóstico</h2>
+        <p class="pequeno">Pré-checagem do aparelho e da conexão — o mesmo padrão dos scripts de provisionamento: conferir antes de culpar o app. Sem senhas nem dados da família.</p>
+        <pre id="diagnostico-texto" class="diagnostico-texto">Carregando…</pre>
+        <div class="sheet-botoes">
+          <button id="btn-copiar-diagnostico" type="button" class="secundario">Copiar diagnóstico</button>
+          <button id="btn-fechar-diagnostico" type="button" class="secundario">Fechar</button>
+        </div>
       </section>
 
       <section id="card-editar-lugar" class="card oculto">
@@ -151,6 +162,7 @@
       <button id="btn-novo-mapa" type="button" class="secundario">Novo mapa</button>
       <button id="btn-entrar-mapa" type="button" class="secundario">Entrar num mapa</button>
       <button id="btn-editar-perfil" type="button" class="secundario">Editar perfil</button>
+      <button id="btn-diagnostico" type="button" class="secundario">Diagnóstico</button>
     </nav>
     <div class="menu-rodape">
       <button id="btn-sair" type="button" class="secundario">Sair</button>

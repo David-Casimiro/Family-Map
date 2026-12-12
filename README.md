@@ -13,6 +13,7 @@ Site estático para monitoramento familiar de localização em tempo real.
 - Cadastro, edição e exclusão de lugares frequentes, com aviso de chegada e saída.
 - Consentimento explícito antes de compartilhar a localização.
 - Mensagens claras em português quando a localização é negada ou o Firebase não está configurado.
+- Diagnóstico visível (menu → Diagnóstico): estado da conexão no cabeçalho, pré-checagem de GPS/permissão/service worker e registro de eventos copiável — erro sempre com o próximo passo, nunca falha silenciosa.
 - Layout responsivo mobile-first.
 - Preparado para GitHub Pages.
 

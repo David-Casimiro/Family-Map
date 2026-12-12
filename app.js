@@ -20,9 +20,20 @@ const $ = (id) => document.getElementById(id);
 const banner = $("banner-erro");
 const toastEl = $("toast");
 
+// --- Diagnóstico (padrão dos scripts .bat: log + pré-checagem + próximo passo) ---
+const MAX_REGISTROS_DIAGNOSTICO = 50;
+const registroDiagnostico = [];
+let ultimaPosicaoEnviadaEm = null;
+let firestoreDoCache = null; // null = ainda sem snapshot; true = sem contato com o servidor
+function registrarDiagnostico(nivel, msg) {
+  const hora = new Date().toLocaleTimeString("pt-BR");
+  registroDiagnostico.push(`[${hora}] ${nivel}: ${msg}`);
+  if (registroDiagnostico.length > MAX_REGISTROS_DIAGNOSTICO) registroDiagnostico.shift();
+}
 function mostrarErro(msg) {
   banner.textContent = msg;
   banner.classList.add("ativo");
+  registrarDiagnostico("ERRO", msg);
 }
 function limparErro() {
   banner.textContent = "";
@@ -35,6 +46,36 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastEl.style.display = "none"; }, 4000);
 }
+
+// Estado de conexão sempre visível no cabeçalho: separa "sem rede"
+// de "app quebrado" antes de qualquer outra suspeita.
+function atualizarStatusConexao() {
+  const el = $("status-conexao");
+  if (!el) return;
+  el.classList.remove("ok", "alerta", "erro");
+  if (!navigator.onLine) {
+    el.textContent = "Sem internet — mostrando a última posição conhecida";
+    el.classList.add("erro");
+  } else if (firestoreDoCache === true) {
+    el.textContent = "Reconectando ao servidor…";
+    el.classList.add("alerta");
+  } else {
+    el.textContent = "Online";
+    el.classList.add("ok");
+  }
+}
+window.addEventListener("offline", () => {
+  registrarDiagnostico("REDE", "Conexão perdida (offline).");
+  atualizarStatusConexao();
+  mostrarErro("Você está sem internet. O mapa mostra a última posição conhecida; ao reconectar, tudo volta sozinho.");
+});
+window.addEventListener("online", () => {
+  registrarDiagnostico("REDE", "Conexão restabelecida (online).");
+  atualizarStatusConexao();
+  limparErro();
+  toast("Conexão restabelecida.");
+});
+atualizarStatusConexao();
 
 // --- Firebase: se não estiver configurado, avisa e não tenta conectar ---
 let auth = null, db = null;
@@ -247,7 +288,11 @@ function iniciarCompartilhamento() {
       iniciarCompartilhamento.jaCentralizou = true;
       esconderCarregandoMapa();
     }
-  }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  }, (err) => {
+    // O watchPosition abaixo mostra o erro na tela; aqui só registra,
+    // para o diagnóstico contar a história completa sem banner duplicado.
+    registrarDiagnostico("GPS", "Leitura inicial falhou (código " + err.code + ").");
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   watchId = navigator.geolocation.watchPosition(
     async (pos) => {
       posicaoAtual = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -257,7 +302,13 @@ function iniciarCompartilhamento() {
           await updateDoc(doc(db, "users", usuario.uid), {
             lat: posicaoAtual.lat, lng: posicaoAtual.lng, updatedAt: serverTimestamp(),
           });
-        } catch (e) { console.error(e); }
+          ultimaPosicaoEnviadaEm = new Date();
+        } catch (e) {
+          console.error(e);
+          registrarDiagnostico("ERRO", "Posição não enviada: " + (e?.message || e));
+          $("status-localizacao").textContent =
+            "Sua posição não foi enviada (sem conexão?). Ela volta a ser enviada sozinha ao reconectar.";
+        }
       }
       if (mapa && !$("tela-app").classList.contains("oculto")) {
         // Centraliza só na primeira leitura.
@@ -405,7 +456,9 @@ function ouvirFamilia() {
   pausadoPorUid.clear();
   membrosCache.clear();
   const qMembros = query(collection(db, "users"), where("familyCodes", "array-contains", salaAtual()));
-  pararMembros = onSnapshot(qMembros, (snap) => {
+  pararMembros = onSnapshot(qMembros, { includeMetadataChanges: true }, (snap) => {
+    firestoreDoCache = snap.metadata.fromCache;
+    atualizarStatusConexao();
     const lista = $("lista-membros");
     lista.innerHTML = "";
     const vistos = new Set();
@@ -919,6 +972,22 @@ function fotoParaDataURL(arquivo) {
   });
 }
 
+// Erro de login em linguagem simples, com o próximo passo — nunca só
+// "algo deu errado" (mesma regra do log dos scripts de provisionamento).
+function traduzirErroAuth(err, padrao) {
+  const mensagens = {
+    "auth/network-request-failed": "Sem conexão com a internet. Verifique a rede e tente de novo.",
+    "auth/invalid-credential": "E-mail ou senha incorretos. Confira e tente de novo.",
+    "auth/user-not-found": "Não há conta com esse e-mail. Crie uma conta ou confira o e-mail.",
+    "auth/wrong-password": "Senha incorreta. Tente de novo ou use \u201cEsqueci a senha\u201d.",
+    "auth/email-already-in-use": "Já existe uma conta com esse e-mail. Tente entrar.",
+    "auth/weak-password": "Senha fraca: use pelo menos 6 caracteres.",
+    "auth/too-many-requests": "Muitas tentativas. Aguarde um pouco e tente de novo.",
+  };
+  registrarDiagnostico("AUTH", "Falha de login (" + (err?.code || "sem código") + ").");
+  return mensagens[err?.code] || padrao;
+}
+
 // --- Autenticação / perfil ---
 if (auth) {
   $("form-auth").addEventListener("submit", async (e) => {
@@ -927,7 +996,7 @@ if (auth) {
     try {
       await signInWithEmailAndPassword(auth, $("email").value.trim(), $("senha").value);
     } catch (err) {
-      $("erro-auth").textContent = "Não foi possível entrar. Verifique e-mail e senha.";
+      $("erro-auth").textContent = traduzirErroAuth(err, "Não foi possível entrar. Verifique e-mail e senha.");
       console.error(err);
     }
   });
@@ -937,7 +1006,7 @@ if (auth) {
       await createUserWithEmailAndPassword(auth, $("email").value.trim(), $("senha").value);
       toast("Conta criada! Complete seu perfil.");
     } catch (err) {
-      $("erro-auth").textContent = "Não foi possível criar a conta (e-mail já usado ou senha fraca).";
+      $("erro-auth").textContent = traduzirErroAuth(err, "Não foi possível criar a conta (e-mail já usado ou senha fraca).");
       console.error(err);
     }
   });
@@ -1098,10 +1167,64 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       perfil = null;
-      mostrarTela("auth");
+      // Painel de diagnóstico: pré-checagem do ambiente, como o script fazia
+// antes de provisionar — suporte, permissão, conexão e último envio.
+async function montarDiagnostico() {
+  const simNao = (v) => (v ? "sim" : "não");
+  let permissaoGps = "desconhecida";
+  try {
+    if (navigator.permissions?.query) {
+      permissaoGps = (await navigator.permissions.query({ name: "geolocation" })).state;
+    }
+  } catch { /* navegador sem Permissions API: fica "desconhecida" */ }
+  const linhas = [
+    "Family Tracker — diagnóstico",
+    "Internet (navegador): " + (navigator.onLine ? "online" : "OFFLINE"),
+    "Servidor (Firestore): " + (firestoreDoCache === null ? "ainda sem contato" : firestoreDoCache ? "sem contato (cache local)" : "conectado"),
+    "GPS suportado: " + simNao("geolocation" in navigator) + " | permissão: " + permissaoGps,
+    "Mapa (Leaflet) carregado: " + simNao(typeof L !== "undefined"),
+    "Service worker suportado: " + simNao("serviceWorker" in navigator),
+    "App instalado (standalone): " + simNao(window.matchMedia("(display-mode: standalone)").matches),
+    "Compartilhando localização: " + simNao(compartilhando),
+    "Última posição enviada: " + (ultimaPosicaoEnviadaEm ? ultimaPosicaoEnviadaEm.toLocaleTimeString("pt-BR") : "nenhuma nesta sessão"),
+    "",
+    "Registro recente:",
+    ...(registroDiagnostico.length ? registroDiagnostico : ["(sem eventos)"]),
+  ];
+  return linhas.join("\n");
+}
+$("btn-diagnostico").addEventListener("click", async () => {
+  fecharMenu();
+  const card = $("card-diagnostico");
+  card.classList.remove("oculto");
+  $("diagnostico-texto").textContent = await montarDiagnostico();
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("btn-fechar-diagnostico").addEventListener("click", () => {
+  $("card-diagnostico").classList.add("oculto");
+});
+$("btn-copiar-diagnostico").addEventListener("click", async () => {
+  const texto = await montarDiagnostico();
+  $("diagnostico-texto").textContent = texto;
+  try {
+    await navigator.clipboard.writeText(texto);
+    toast("Diagnóstico copiado.");
+  } catch {
+    toast("Não foi possível copiar. Selecione o texto manualmente.");
+  }
+});
+
+mostrarTela("auth");
       return;
     }
-    const snap = await getDoc(doc(db, "users", user.uid));
+    let snap;
+    try {
+      snap = await getDoc(doc(db, "users", user.uid));
+    } catch (err) {
+      console.error(err);
+      mostrarErro("Não foi possível carregar seu perfil. Verifique a internet e recarregue a página.");
+      return;
+    }
     if (snap.exists() && snap.data().name && snap.data().familyCode) {
       perfil = snap.data();
       // Migração: perfis antigos só têm familyCode; cria familyCodes/currentRoom.
@@ -1247,11 +1370,70 @@ setInterval(() => {
   renderizarLugares();
 }, 60000);
 
+// Painel de diagnóstico: pré-checagem do ambiente, como o script fazia
+// antes de provisionar — suporte, permissão, conexão e último envio.
+async function montarDiagnostico() {
+  const simNao = (v) => (v ? "sim" : "não");
+  let permissaoGps = "desconhecida";
+  try {
+    if (navigator.permissions?.query) {
+      permissaoGps = (await navigator.permissions.query({ name: "geolocation" })).state;
+    }
+  } catch { /* navegador sem Permissions API: fica "desconhecida" */ }
+  const linhas = [
+    "Family Tracker — diagnóstico",
+    "Internet (navegador): " + (navigator.onLine ? "online" : "OFFLINE"),
+    "Servidor (Firestore): " + (firestoreDoCache === null ? "ainda sem contato" : firestoreDoCache ? "sem contato (cache local)" : "conectado"),
+    "GPS suportado: " + simNao("geolocation" in navigator) + " | permissão: " + permissaoGps,
+    "Mapa (Leaflet) carregado: " + simNao(typeof L !== "undefined"),
+    "Service worker suportado: " + simNao("serviceWorker" in navigator),
+    "App instalado (standalone): " + simNao(window.matchMedia("(display-mode: standalone)").matches),
+    "Compartilhando localização: " + simNao(compartilhando),
+    "Última posição enviada: " + (ultimaPosicaoEnviadaEm ? ultimaPosicaoEnviadaEm.toLocaleTimeString("pt-BR") : "nenhuma nesta sessão"),
+    "",
+    "Registro recente:",
+    ...(registroDiagnostico.length ? registroDiagnostico : ["(sem eventos)"]),
+  ];
+  return linhas.join("\n");
+}
+$("btn-diagnostico").addEventListener("click", async () => {
+  fecharMenu();
+  const card = $("card-diagnostico");
+  card.classList.remove("oculto");
+  $("diagnostico-texto").textContent = await montarDiagnostico();
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("btn-fechar-diagnostico").addEventListener("click", () => {
+  $("card-diagnostico").classList.add("oculto");
+});
+$("btn-copiar-diagnostico").addEventListener("click", async () => {
+  const texto = await montarDiagnostico();
+  $("diagnostico-texto").textContent = texto;
+  try {
+    await navigator.clipboard.writeText(texto);
+    toast("Diagnóstico copiado.");
+  } catch {
+    toast("Não foi possível copiar. Selecione o texto manualmente.");
+  }
+});
+
 mostrarTela("auth");
 
 // Registra o service worker para instalar o site como app (PWA).
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch((err) => console.error("SW:", err));
+    navigator.serviceWorker.register("./sw.js")
+      .then(() => registrarDiagnostico("PWA", "Service worker registrado."))
+      .catch((err) => {
+        console.error("SW:", err);
+        registrarDiagnostico("ERRO", "Service worker não registrado: " + (err?.message || err));
+      });
+  });
+  let avisouNovaVersao = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (avisouNovaVersao) return;
+    avisouNovaVersao = true;
+    registrarDiagnostico("PWA", "Nova versão do app ativa.");
+    toast("Nova versão do app disponível. Feche e reabra para atualizar.");
   });
 }

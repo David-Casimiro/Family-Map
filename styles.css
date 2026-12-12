@@ -292,3 +292,11 @@ button.pausado { background: var(--verde); }
 }
 
 :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+
+/* Diagnóstico visível (padrão dos scripts: pré-checagem + log + próximo passo) */
+.status-conexao { margin: 0.15rem 0 0; font-size: 0.8rem; font-weight: 600; }
+.status-conexao::before { content: "● "; }
+.status-conexao.ok { color: #bbf7d0; }
+.status-conexao.alerta { color: #fde68a; }
+.status-conexao.erro { color: #fecaca; }
+.diagnostico-texto { white-space: pre-wrap; word-break: break-word; font-size: 0.82rem; background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 0.75rem; max-height: 50vh; overflow-y: auto; }
