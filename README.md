@@ -1,86 +1,45 @@
-# Family Tracker
+# Family-Map (Family Tracker)
 
-Site estático para monitoramento familiar de localização em tempo real.
+Mapa familiar em tempo real, com consentimento: cada pessoa decide compartilhar a própria localização e pode pausar quando quiser.
 
-## Recursos
+**Site:** https://david-casimiro.github.io/Family-Map/
 
-- Cadastro e login por e-mail e senha.
-- Perfil com nome e foto.
-- Código da família para agrupar usuários.
-- Mapa em tempo real (Leaflet + OpenStreetMap), com um marcador por membro da família.
-- Compartilhamento de localização com permissão do navegador.
-- Botão bem visível para pausar/retomar o compartilhamento.
-- Cadastro, edição e exclusão de lugares frequentes, com aviso de chegada e saída.
-- Consentimento explícito antes de compartilhar a localização.
-- Mensagens claras em português quando a localização é negada ou o Firebase não está configurado.
-- Diagnóstico visível (menu → Diagnóstico): estado da conexão no cabeçalho, pré-checagem de GPS/permissão/service worker e registro de eventos copiável — erro sempre com o próximo passo, nunca falha silenciosa.
-- Layout responsivo mobile-first.
-- Preparado para GitHub Pages.
+## O problema
 
-## Tecnologias
+Saber se quem a gente ama chegou bem — em casa, no trabalho, na casa dos pais — sem transformar isso em vigilância e sem pagar mensalidade de app de rastreamento.
 
-- HTML
-- CSS
-- JavaScript
-- Firebase Authentication
-- Cloud Firestore
-- Firebase Storage
-- Leaflet
-- OpenStreetMap
+## A solução
 
-## Arquivos
+Um PWA mobile-first, sem backend próprio: login por e-mail/senha, código da família para agrupar os membros e um mapa ao vivo (Leaflet + OpenStreetMap) com um marcador por pessoa.
 
-| Arquivo | O que faz |
-| --- | --- |
-| `index.html` | Telas de login, perfil e mapa |
-| `app.js` | Lógica: auth, mapa, localização, lugares e avisos de chegada/saída |
-| `styles.css` | Visual responsivo mobile-first |
-| `firebase-config.js` | Credenciais do Firebase (placeholders — preencha com as suas) |
-| `firestore.rules` | Regras do Firestore (só a mesma família vê os dados) |
-| `storage.rules` | Regras do Storage (foto só na própria pasta, máx. 5 MB) |
-| `assets/default-avatar.svg` | Avatar padrão (o código aponta para `./assets/default-avatar.svg`) |
+- **Consentimento explícito** antes de compartilhar, e botão bem visível para **pausar/retomar** — pausado, fica visível só a última localização registrada.
+- **Lugares frequentes** (casa, trabalho…) com cadastro, edição, exclusão e aviso de chegada/saída, com histórico.
+- **Perfil** com nome e foto.
+- **Diagnóstico visível** (menu → Diagnóstico): estado da conexão no cabeçalho, pré-checagem de GPS/permissão/service worker e registro de eventos copiável. Erro sempre mostra o próximo passo — nunca falha silenciosa.
+- Mensagens claras em português quando a localização é negada ou algo não está configurado.
 
-## Como configurar o Firebase
+## Como usar
 
-1. Acesse o Firebase Console.
-2. Crie um projeto.
-3. Adicione um app Web.
-4. Copie as credenciais do Firebase.
-5. Abra o arquivo `firebase-config.js`.
-6. Substitua os valores de exemplo (`COLE_...`) pelos valores reais do seu projeto.
+1. Abra o site no celular (dá para instalar como app — PWA).
+2. Crie a conta com e-mail e senha e aceite o consentimento.
+3. Entre com o código da família (ou crie um) e permita a localização no navegador.
+4. Veja todo mundo no mapa; pause o compartilhamento quando quiser.
 
-> O app detecta quando o Firebase ainda não foi configurado e mostra um aviso na tela, em vez de falhar em silêncio.
+Para rodar a sua própria cópia: é um site estático (`index.html`, `app.js`, `styles.css`, `sw.js`) publicado no GitHub Pages. Você precisa de um projeto Firebase seu (Authentication e-mail/senha + Cloud Firestore) e das regras de `firestore.rules` — só quem é da mesma família vê os dados. A configuração do Firebase fica no código do app; use a do seu projeto, nunca a de outra pessoa.
 
-## Ativar login por e-mail e senha
+## Stack
 
-No Firebase Console:
+HTML · CSS · JavaScript (sem framework) · Leaflet + OpenStreetMap · Firebase Authentication · Cloud Firestore · GitHub Pages
 
-1. Vá em Authentication.
-2. Clique em Sign-in method.
-3. Ative Email/Password.
+## O que aprendi
 
-## Criar banco Firestore
+- **Projetar dentro do plano gratuito:** o Firebase Storage exigiria o plano pago, então a foto de perfil é redimensionada no navegador para no máximo 256px e salva como imagem pequena (base64) no próprio Firestore.
+- **Privacidade como recurso, não como rodapé:** consentimento, pausa visível e regras do Firestore limitando a leitura à mesma família.
+- **Erro visível vale mais que erro "tratado":** o diagnóstico na tela (estado, pré-checagem, log copiável) nasceu de depurar GPS/permissão no celular de outra pessoa, sem acesso ao aparelho.
 
-1. Vá em Firestore Database.
-2. Crie o banco.
-3. Comece em modo de produção.
-4. Cole as regras do arquivo `firestore.rules`.
+## Limitações honestas
 
-## Ativar Storage
-
-1. Vá em Storage.
-2. Crie o bucket.
-3. Cole as regras do arquivo `storage.rules`.
-
-## Publicar no GitHub Pages
-
-1. Faça merge deste pull request na branch principal.
-2. Vá em Settings > Pages.
-3. Em Source, selecione a branch principal.
-4. Salve.
-5. Acesse o link gerado pelo GitHub Pages.
-
-## Observação de privacidade
-
-Este projeto deve ser usado apenas com consentimento claro dos participantes.
-Cada pessoa precisa criar conta, aceitar o consentimento no app, aceitar a permissão de localização no navegador e pode pausar o compartilhamento quando quiser.
+- Roda no **plano gratuito (Spark) do Firebase**: tem cotas de leitura/escrita e não é pensado para escala grande.
+- Foto de perfil é pequena de propósito (256px no Firestore) — não é um álbum.
+- A localização depende do navegador aberto/permitido no aparelho; não é rastreamento em segundo plano como um app nativo.
+- Use só com consentimento claro de todos os participantes.
