@@ -303,6 +303,14 @@ button.pausado { background: var(--verde); }
 
 :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
 
+/* Somente-visualização (computador/tablet): faixa + linha no menu */
+.faixa-visualizacao { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: var(--raio); padding: 0.7rem 1rem; margin-bottom: 1rem; font-weight: 600; font-size: 0.95rem; }
+.aparelho-menu { margin: 0; padding: 0.75rem 1rem; border-bottom: 1px solid var(--borda); font-size: 0.85rem; color: var(--texto-suave); }
+.membro .nota-pausa { font-size: 0.75rem; color: var(--texto-suave); max-width: 90px; flex-shrink: 0; }
+@media (prefers-color-scheme: dark) {
+  .faixa-visualizacao { background: #451a03; color: #fde68a; border-color: #b45309; }
+}
+
 /* Diagnóstico visível (padrão dos scripts: pré-checagem + log + próximo passo) */
 .status-conexao { margin: 0.15rem 0 0; font-size: 0.8rem; font-weight: 600; }
 .status-conexao::before { content: "● "; }
