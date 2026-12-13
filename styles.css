@@ -303,9 +303,42 @@ button.pausado { background: var(--verde); }
 
 :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
 
-/* Somente-visualização (computador/tablet): faixa + linha no menu */
-.faixa-visualizacao { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: var(--raio); padding: 0.7rem 1rem; margin-bottom: 1rem; font-weight: 600; font-size: 0.95rem; }
-.aparelho-menu { margin: 0; padding: 0.75rem 1rem; border-bottom: 1px solid var(--borda); font-size: 0.85rem; color: var(--texto-suave); }
+/* Somente-visualização (computador/tablet): único aviso, barra fixa
+   na parte inferior da tela — centrada e com largura máxima legível
+   no notebook; em ecrã estreito ocupa a largura com margens.
+   z-index abaixo do FAB (1500), do toast (2000) e de menu/sheet
+   (3000+), acima do mapa. Sem capturar toques/cliques do mapa. */
+.faixa-visualizacao {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  width: min(560px, calc(100vw - 2rem));
+  z-index: 1400;
+  pointer-events: none;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  padding: 0.65rem 1rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-align: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+/* Neste modo, FAB e toast sobem para cima da barra e o conteúdo
+   ganha respiro inferior para nada ficar escondido atrás dela. */
+body.somente-visualizacao .fab { bottom: calc(5.25rem + env(safe-area-inset-bottom)); }
+body.somente-visualizacao #toast { bottom: calc(5.25rem + env(safe-area-inset-bottom)); }
+body.somente-visualizacao main { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+/* Atribuição do Leaflet (canto inferior do mapa) também sobe. */
+body.somente-visualizacao .leaflet-bottom { bottom: 4.5rem; }
+@media (max-width: 480px) {
+  /* Barra pode quebrar em mais linhas: desloca mais um pouco. */
+  body.somente-visualizacao .fab { bottom: calc(6.75rem + env(safe-area-inset-bottom)); }
+  body.somente-visualizacao #toast { bottom: calc(6.75rem + env(safe-area-inset-bottom)); }
+  body.somente-visualizacao main { padding-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
+}
 .membro .nota-pausa { font-size: 0.75rem; color: var(--texto-suave); max-width: 90px; flex-shrink: 0; }
 @media (prefers-color-scheme: dark) {
   .faixa-visualizacao { background: #451a03; color: #fde68a; border-color: #b45309; }

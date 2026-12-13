@@ -124,18 +124,14 @@ function linhasAparelhoDiagnostico() {
     "GPS deste aparelho: " + (somenteVisualizacao ? "não usado (somente visualização)" : "usado para compartilhar"),
   ];
 }
-// Mostra a faixa e a linha do menu só em somente-visualização;
-// no celular a interface fica como estava.
+// Único aviso em somente-visualização: a barra fixa na parte
+// inferior da tela. A classe no body desloca FAB/toast/conteúdo
+// para cima dela; no celular nada muda. Aparelho/modo detalhado
+// fica só no Diagnóstico.
 function aplicarModoAparelho() {
   const faixa = $("faixa-somente-visualizacao");
   if (faixa) faixa.classList.toggle("oculto", !somenteVisualizacao);
-  const linhaMenu = $("aparelho-menu");
-  if (linhaMenu) {
-    linhaMenu.textContent = "💻 " + descricaoModoAparelho();
-    linhaMenu.classList.toggle("oculto", !somenteVisualizacao);
-  }
-  const avisoLugar = $("aviso-lugar-visualizacao");
-  if (avisoLugar) avisoLugar.classList.toggle("oculto", !somenteVisualizacao);
+  document.body.classList.toggle("somente-visualizacao", somenteVisualizacao);
 }
 registrarDiagnostico("APARELHO", "Aparelho: " + descricaoModoAparelho() + ".");
 
@@ -1868,7 +1864,7 @@ function atualizarBotaoCompartilhar() {
     if (somenteVisualizacao) btn.title = "Pausar/retomar só no celular";
   }
   $("status-localizacao").textContent = somenteVisualizacao
-    ? "💻 Somente visualização — sua localização vem do celular. Pausar/retomar só no celular."
+    ? "Pausar/retomar só no celular."
     : compartilhando
       ? "Compartilhamento ativo."
       : "Compartilhamento pausado — sua última localização continua visível no mapa.";
