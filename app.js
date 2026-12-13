@@ -5,6 +5,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/fireba
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, sendPasswordResetEmail, signOut,
+  verifyPasswordResetCode, confirmPasswordReset,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
@@ -211,6 +212,31 @@ const DISTANCIA_ENDERECO_M = 50; // nova morada só volta a pedir se mudou > 50 
 const RAIO_LUGAR_MINIMO = 50;
 const RAIO_LUGAR_MAXIMO = 2000;
 const RAIO_LUGAR_PADRAO = 150;
+// --- Ação de autenticação vinda do e-mail (redefinir senha) ---
+// O link do Firebase abre esta página (URL de ação personalizado no
+// Console). Abrir a página só VERIFICA o código; ele só é consumido
+// quando a pessoa aperta "Salvar nova senha". Assim, um scanner de
+// e-mail/antivírus que abra o link antes não queima o código — era
+// isso que fazia o link padrão chegar "expired or already used".
+// O código fica só em memória: sai da barra de endereço na hora e
+// nunca vai para log, diagnóstico ou localStorage.
+const TAMANHO_MINIMO_SENHA = 6;
+function lerAcaoAuthDaUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode");
+  if (!mode) return null;
+  const oobCode = params.get("oobCode") || "";
+  for (const chave of ["mode", "oobCode", "apiKey", "lang", "continueUrl"]) {
+    params.delete(chave);
+  }
+  const resto = params.toString();
+  history.replaceState(null, "", window.location.pathname + (resto ? "?" + resto : "") + window.location.hash);
+  return { mode, oobCode };
+}
+const acaoAuthInicial = lerAcaoAuthDaUrl();
+let emAcaoAuth = Boolean(acaoAuthInicial);
+let codigoRedefinicao = acaoAuthInicial?.mode === "resetPassword" ? acaoAuthInicial.oobCode : null;
+let emailRedefinicao = "";
 let pararConvites = null; // unsubscribe do listener de invites
 let convitesIniciado = false; // ignora o snapshot inicial (sem toasts)
 let convitesPendentes = []; // convites pending recebidos por mim
@@ -248,7 +274,12 @@ function statusMembro(m) {
 
 // --- Telas ---
 function mostrarTela(nome) {
+  // Com um link de ação do e-mail aberto, login/mapa esperam: a
+  // pessoa termina (ou cancela) a redefinição primeiro, mesmo que
+  // já haja uma sessão iniciada neste aparelho.
+  if (emAcaoAuth && nome !== "redefinir") return;
   $("tela-auth").classList.toggle("oculto", nome !== "auth");
+  $("tela-redefinir-senha").classList.toggle("oculto", nome !== "redefinir");
   $("tela-perfil").classList.toggle("oculto", nome !== "perfil");
   $("tela-app").classList.toggle("oculto", nome !== "app");
   $("perfil-cabecalho").classList.toggle("oculto", nome !== "app");
@@ -1484,10 +1515,82 @@ function traduzirErroAuth(err, padrao) {
     "auth/email-already-in-use": "Já existe uma conta com esse e-mail. Tente entrar.",
     "auth/weak-password": "Senha fraca: use pelo menos 6 caracteres.",
     "auth/too-many-requests": "Muitas tentativas. Aguarde um pouco e tente de novo.",
+    "auth/expired-action-code": "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+    "auth/invalid-action-code": "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+    "auth/invalid-email": "E-mail inválido. Confira o endereço digitado.",
+    "auth/user-disabled": "Esta conta foi desativada. Fale com quem administra o mapa.",
+    "auth/operation-not-allowed": "Login por e-mail/senha não está ativado neste projeto.",
   };
   registrarDiagnostico("AUTH", "Falha de login (" + (err?.code || "sem código") + ").");
   return mensagens[err?.code] || padrao;
 }
+
+// --- Página própria de redefinir senha ---
+function mostrarEstadoRedefinir({ descricao = "", erro = "", formulario = false, sucesso = false, voltar = false }) {
+  $("redefinir-descricao").textContent = descricao;
+  $("erro-redefinir").textContent = erro;
+  $("form-redefinir-senha").classList.toggle("oculto", !formulario);
+  $("redefinir-sucesso").classList.toggle("oculto", !sucesso);
+  $("btn-voltar-login-redefinir").classList.toggle("oculto", !voltar);
+}
+function sairDoModoAcaoAuth(emailParaPreencher = "") {
+  emAcaoAuth = false;
+  codigoRedefinicao = null;
+  emailRedefinicao = "";
+  $("nova-senha").value = "";
+  $("confirmar-nova-senha").value = "";
+  if (emailParaPreencher) $("email").value = emailParaPreencher;
+  mostrarTela("auth");
+  $(emailParaPreencher ? "senha" : "email").focus();
+}
+async function iniciarAcaoAuth() {
+  if (!acaoAuthInicial) return;
+  mostrarTela("redefinir");
+  if (acaoAuthInicial.mode !== "resetPassword") {
+    // verifyEmail/recoverEmail e outros: não consumir código nenhum aqui.
+    registrarDiagnostico("AUTH", "Link de ação do e-mail não suportado nesta página.");
+    mostrarEstadoRedefinir({
+      descricao: "Esta ação do e-mail não é suportada nesta página. Se você queria trocar a senha, use \u201cEsqueci a senha\u201d na tela de login.",
+      voltar: true,
+    });
+    return;
+  }
+  if (!codigoRedefinicao) {
+    mostrarEstadoRedefinir({
+      erro: "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+      voltar: true,
+    });
+    return;
+  }
+  if (!auth) {
+    mostrarEstadoRedefinir({
+      erro: "Não foi possível verificar o link agora. Recarregue a página ou peça um novo link em \u201cEsqueci a senha\u201d.",
+      voltar: true,
+    });
+    return;
+  }
+  mostrarEstadoRedefinir({ descricao: "Verificando o link…" });
+  try {
+    // Só valida e descobre o e-mail — NÃO consome o código. Quem
+    // consome é confirmPasswordReset, no clique de salvar.
+    emailRedefinicao = await verifyPasswordResetCode(auth, codigoRedefinicao);
+    mostrarEstadoRedefinir({
+      descricao: `Nova senha para ${emailRedefinicao}`,
+      formulario: true,
+      voltar: true,
+    });
+    $("nova-senha").focus();
+  } catch (err) {
+    console.error(err);
+    mostrarEstadoRedefinir({
+      erro: traduzirErroAuth(err, "Não foi possível verificar este link. Peça um novo em \u201cEsqueci a senha\u201d."),
+      voltar: true,
+    });
+  }
+}
+
+$("btn-voltar-login-redefinir").addEventListener("click", () => sairDoModoAcaoAuth());
+$("btn-entrar-apos-redefinir").addEventListener("click", () => sairDoModoAcaoAuth(emailRedefinicao));
 
 // --- Autenticação / perfil ---
 if (auth) {
@@ -1519,11 +1622,55 @@ if (auth) {
     }
     $("erro-auth").textContent = "";
     try {
+      // Sem actionCodeSettings: quem decide para onde o link abre é o
+      // URL de ação personalizado do Firebase Console (esta página).
       await sendPasswordResetEmail(auth, email);
       toast("E-mail de redefinição enviado! Verifique sua caixa de entrada.");
     } catch (err) {
-      $("erro-auth").textContent = "Não foi possível enviar o e-mail de redefinição. Verifique o e-mail digitado.";
+      $("erro-auth").textContent = traduzirErroAuth(err, "Não foi possível enviar o e-mail de redefinição. Verifique o e-mail digitado.");
       console.error(err);
+    }
+  });
+  $("form-redefinir-senha").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const novaSenha = $("nova-senha").value;
+    const confirmacao = $("confirmar-nova-senha").value;
+    if (novaSenha.length < TAMANHO_MINIMO_SENHA) {
+      $("erro-redefinir").textContent = `Senha fraca: use pelo menos ${TAMANHO_MINIMO_SENHA} caracteres.`;
+      return;
+    }
+    if (novaSenha !== confirmacao) {
+      $("erro-redefinir").textContent = "As senhas não são iguais. Confira e tente de novo.";
+      return;
+    }
+    if (!codigoRedefinicao) {
+      mostrarEstadoRedefinir({
+        erro: "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+        voltar: true,
+      });
+      return;
+    }
+    const btn = $("btn-salvar-nova-senha");
+    btn.disabled = true; btn.textContent = "Salvando…";
+    $("erro-redefinir").textContent = "";
+    try {
+      // Único lugar que consome o código: o clique em salvar.
+      await confirmPasswordReset(auth, codigoRedefinicao, novaSenha);
+      codigoRedefinicao = null;
+      registrarDiagnostico("AUTH", "Senha redefinida com sucesso.");
+      mostrarEstadoRedefinir({ sucesso: true });
+      $("btn-entrar-apos-redefinir").focus();
+    } catch (err) {
+      console.error(err);
+      const linkMorto = err?.code === "auth/expired-action-code" || err?.code === "auth/invalid-action-code";
+      mostrarEstadoRedefinir({
+        descricao: linkMorto ? "" : `Nova senha para ${emailRedefinicao}`,
+        erro: traduzirErroAuth(err, "Não foi possível salvar a nova senha. Tente de novo."),
+        formulario: !linkMorto,
+        voltar: true,
+      });
+    } finally {
+      btn.disabled = false; btn.textContent = "Salvar nova senha";
     }
   });
   $("btn-sair").addEventListener("click", async () => {
@@ -1697,6 +1844,7 @@ if (auth) {
 
   onAuthStateChanged(auth, async (user) => {
     usuario = user;
+    if (emAcaoAuth) { mostrarTela("redefinir"); return; }
     if (!user) {
       pararCompartilhamento();
       pararOuvirConvites();
@@ -2047,7 +2195,11 @@ $("btn-copiar-diagnostico").addEventListener("click", async () => {
   }
 });
 
-mostrarTela("auth");
+if (acaoAuthInicial) {
+  iniciarAcaoAuth();
+} else {
+  mostrarTela("auth");
+}
 
 // Registra o service worker para instalar o site como app (PWA).
 if ("serviceWorker" in navigator) {

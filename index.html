@@ -46,6 +46,25 @@
       <p id="erro-auth" class="pequeno" role="alert"></p>
     </section>
 
+    <!-- Redefinir senha (link do e-mail abre aqui, não na página do Firebase) -->
+    <section id="tela-redefinir-senha" class="card oculto">
+      <h2 id="redefinir-titulo">Redefinir senha</h2>
+      <p id="redefinir-descricao" class="pequeno" role="status">Verificando o link…</p>
+      <form id="form-redefinir-senha" class="oculto">
+        <label for="nova-senha">Nova senha</label>
+        <input id="nova-senha" type="password" required minlength="6" autocomplete="new-password" />
+        <label for="confirmar-nova-senha">Confirmar nova senha</label>
+        <input id="confirmar-nova-senha" type="password" required minlength="6" autocomplete="new-password" />
+        <button id="btn-salvar-nova-senha" type="submit">Salvar nova senha</button>
+      </form>
+      <div id="redefinir-sucesso" class="oculto">
+        <p>Senha alterada. Agora entre com a nova senha.</p>
+        <button id="btn-entrar-apos-redefinir" type="button">Entrar</button>
+      </div>
+      <p id="erro-redefinir" class="pequeno erro-redefinir" role="alert"></p>
+      <button id="btn-voltar-login-redefinir" type="button" class="secundario oculto">Voltar ao login</button>
+    </section>
+
     <!-- Perfil / consentimento -->
     <section id="tela-perfil" class="card oculto">
       <h2>Seu perfil</h2>

@@ -351,3 +351,11 @@ body.somente-visualizacao .leaflet-bottom { bottom: 4.5rem; }
 .status-conexao.alerta { color: #fde68a; }
 .status-conexao.erro { color: #fecaca; }
 .diagnostico-texto { white-space: pre-wrap; word-break: break-word; font-size: 0.82rem; background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 0.75rem; max-height: 50vh; overflow-y: auto; }
+
+/* Redefinir senha: mesmo cartão do login, alvos de toque ≥ 44px. */
+#tela-redefinir-senha { max-width: 480px; margin-left: auto; margin-right: auto; }
+#tela-redefinir-senha input,
+#tela-redefinir-senha button { min-height: 44px; }
+#tela-redefinir-senha button { width: 100%; }
+.erro-redefinir { color: var(--vermelho); font-weight: 600; }
+#redefinir-sucesso p { font-weight: 600; }
