@@ -7,7 +7,7 @@ import {
   createUserWithEmailAndPassword, sendPasswordResetEmail, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
+  getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
   collection, query, where, orderBy, limit, onSnapshot, addDoc, serverTimestamp, arrayUnion,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 // Foto de perfil: salva como imagem pequena (base64) no Firestore,
@@ -337,15 +337,52 @@ function pararCompartilhamento() {
 }
 
 // --- Salas (rooms) ---
-function salaAtual() {
-  return perfil?.currentRoom || perfil?.familyCode || "";
-}
 function normalizarSala(nome) {
   return String(nome || "").trim().toLowerCase().replace(/\s+/g, "-");
 }
+// Código do mapa é SEMPRE normalizado (minúsculas, espaços viram hífen):
+// o Firestore é case-sensitive, então "Casimiros" e "casimiros" seriam
+// mapas diferentes e os membros nunca se veriam.
+function salaAtual() {
+  return normalizarSala(perfil?.currentRoom || perfil?.familyCode || "");
+}
+function codigosNormalizados(lista) {
+  return [...new Set((lista || []).map(normalizarSala).filter(Boolean))];
+}
+// Migra lugares gravados com o código antigo (ex.: "Casimiros") para o
+// normalizado ("casimiros"). Limitação conhecida: depois que o usuário
+// já foi normalizado, as regras do Firestore podem negar a atualização
+// de lugares de outra pessoa (sameFamily compara com o código antigo);
+// lugares do próprio usuário migram pela exceção do dono. Se negar,
+// registra no diagnóstico e segue — nunca bloqueia o login nem apaga
+// lugares. Quando o dono de cada lugar fizer login, o dele migra.
+async function migrarLugaresMapaAntigo(codigoAntigo, codigoNovo) {
+  if (!codigoAntigo || !codigoNovo || codigoAntigo === codigoNovo) return;
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, "places"), where("familyCode", "==", codigoAntigo)));
+  } catch (err) {
+    console.error(err);
+    registrarDiagnostico("ERRO", `Não foi possível buscar lugares do mapa antigo "${codigoAntigo}": ` + (err?.message || err));
+    return;
+  }
+  let migrados = 0;
+  for (const d of snap.docs) {
+    try {
+      await updateDoc(doc(db, "places", d.id), { familyCode: codigoNovo });
+      migrados++;
+    } catch (err) {
+      console.error(err);
+      registrarDiagnostico("ERRO", `Lugar ${d.id} do mapa "${codigoAntigo}" não migrado para "${codigoNovo}": ` + (err?.message || err));
+    }
+  }
+  if (snap.size) {
+    registrarDiagnostico("MAPA", `Lugares do mapa "${codigoAntigo}": ${migrados}/${snap.size} migrados para "${codigoNovo}".`);
+  }
+}
 function preencherSalas() {
   const lista = $("lista-mapas");
-  const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
+  const salas = codigosNormalizados(perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]);
   lista.innerHTML = "";
   salas.forEach((s) => {
     const linha = document.createElement("div");
@@ -393,7 +430,7 @@ async function adicionarSala(nova) {
     });
     perfil = {
       ...perfil,
-      familyCodes: [...new Set([...(perfil.familyCodes || []), nova])],
+      familyCodes: codigosNormalizados([...(perfil.familyCodes || []), nova]),
       currentRoom: nova, familyCode: nova,
     };
     preencherSalas();
@@ -411,7 +448,7 @@ async function adicionarSala(nova) {
 async function sairDoMapa(nome) {
   nome = normalizarSala(nome);
   if (!nome) return;
-  const salas = (perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]).filter(Boolean);
+  const salas = codigosNormalizados(perfil?.familyCodes && perfil.familyCodes.length ? perfil.familyCodes : [perfil?.familyCode]);
   if (salas.length <= 1) {
     toast("Você precisa de pelo menos um mapa.");
     return;
@@ -1128,9 +1165,11 @@ if (auth) {
   $("form-perfil").addEventListener("submit", async (e) => {
     e.preventDefault();
     const nome = $("nome").value.trim();
-    const codigo = $("codigo-familia").value.trim();
+    const codigo = normalizarSala($("codigo-familia").value);
     const consentiu = $("consentimento").checked;
-    if (!nome || !codigo || !consentiu) return;
+    if (!nome) { mostrarErro("Digite seu nome."); return; }
+    if (!codigo) { mostrarErro("Digite o código do mapa."); return; }
+    if (!consentiu) { mostrarErro("É preciso concordar em compartilhar a localização para continuar."); return; }
     let photoURL = perfil?.photoURL || "";
     const arquivo = $("foto").files[0];
     if (arquivo) {
@@ -1144,8 +1183,8 @@ if (auth) {
     const btnSalvar = document.querySelector("#form-perfil button[type=\"submit\"]");
     if (btnSalvar) { btnSalvar.disabled = true; btnSalvar.textContent = "Salvando..."; }
     // Preserva salas que o usuário já tenha, se estiver recriando o perfil.
-    const salasExistentes = perfil?.familyCodes?.length ? perfil.familyCodes : [codigo];
-    const salas = salasExistentes.includes(codigo) ? salasExistentes : [...salasExistentes, codigo];
+    // Todas normalizadas: "Casimiros" guardado antes vira "casimiros".
+    const salas = codigosNormalizados([...(perfil?.familyCodes || []), perfil?.familyCode, perfil?.currentRoom, codigo]);
     try {
       await setDoc(doc(db, "users", usuario.uid), {
         name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL,
@@ -1227,15 +1266,51 @@ mostrarTela("auth");
     }
     if (snap.exists() && snap.data().name && snap.data().familyCode) {
       perfil = snap.data();
-      // Migração: perfis antigos só têm familyCode; cria familyCodes/currentRoom.
-      if (!perfil.familyCodes || !perfil.familyCodes.length) {
-        const salas = [perfil.familyCode];
-        try {
-          await updateDoc(doc(db, "users", user.uid), { familyCodes: salas, currentRoom: perfil.familyCode });
-        } catch (e) { console.error(e); }
-        perfil = { ...perfil, familyCodes: salas, currentRoom: perfil.familyCode };
+      // Migração no login (maiúsculas + perfis antigos):
+      // normaliza familyCode/familyCodes/currentRoom e deduplica.
+      // Ex.: David estava como "Casimiros" e quem entrava pelo menu
+      // caía em "casimiros" — mapas diferentes no Firestore
+      // (case-sensitive), sem nunca se verem. Na próxima abertura,
+      // todos convergem para o código normalizado.
+      const salasBrutas = perfil.familyCodes?.length ? perfil.familyCodes : [perfil.familyCode];
+      const salasNormalizadas = codigosNormalizados([...salasBrutas, perfil.familyCode, perfil.currentRoom]);
+      const atualNormalizado = normalizarSala(perfil.currentRoom || perfil.familyCode) || salasNormalizadas[0] || "";
+      if (!atualNormalizado) {
+        mostrarErro("Seu perfil está sem código de mapa válido. Complete o perfil de novo.");
+        perfil = snap.data();
+        mostrarTela("perfil");
+        return;
       }
-      if (!perfil.currentRoom) perfil = { ...perfil, currentRoom: perfil.familyCode };
+      const codigosAntigos = [...new Set(
+        [...salasBrutas, perfil.familyCode, perfil.currentRoom]
+          .filter(Boolean)
+          .filter((c) => normalizarSala(c) && normalizarSala(c) !== c)
+      )];
+      const mudouCodigo =
+        JSON.stringify(salasBrutas) !== JSON.stringify(salasNormalizadas) ||
+        perfil.familyCode !== atualNormalizado ||
+        perfil.currentRoom !== atualNormalizado;
+      if (mudouCodigo) {
+        try {
+          await updateDoc(doc(db, "users", user.uid), {
+            familyCode: atualNormalizado, familyCodes: salasNormalizadas,
+            currentRoom: atualNormalizado, updatedAt: serverTimestamp(),
+          });
+          registrarDiagnostico("MAPA", `Código do mapa normalizado para "${atualNormalizado}".`);
+        } catch (err) {
+          console.error(err);
+          mostrarErro("Não foi possível atualizar o código do seu mapa: " + (err?.message || err));
+          registrarDiagnostico("ERRO", "Migração do código do mapa falhou: " + (err?.message || err));
+        }
+        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado };
+        // Lugares antigos (ex.: familyCode "Casimiros") tentam migrar
+        // depois do usuário; se as regras negarem, fica no diagnóstico.
+        for (const antigo of codigosAntigos) {
+          await migrarLugaresMapaAntigo(antigo, normalizarSala(antigo));
+        }
+      } else {
+        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado };
+      }
       compartilhando = perfil.sharing !== false;
       await entrarNoApp();
     } else {
