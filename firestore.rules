@@ -9,6 +9,11 @@ rules_version = '2';
 //     escreve os seus eventos (uid == quem assina); ninguém edita nem
 //     apaga o histórico. placeName é guardado no evento para o histórico
 //     sobreviver mesmo que o lugar seja excluído depois.
+//   maps/{codigo} -> { code, createdBy, createdAt }
+//     Registo de mapas: o ID do documento é o código normalizado, por
+//     isso um código = uma única sala. Criar mapa com código já usado
+//     é recusado pelo app, e entrar com código inexistente não cria
+//     sala nova. Sair de um mapa não apaga o registo (código reservado).
 //   invites/{id}  -> { fromUid, fromName, toUid, toEmail, mapCode, status, createdAt }
 //     Convites para entrar num mapa: quem convida cria (fromUid é quem
 //     assina), quem recebe aceita/recusa mudando o status. Ninguém apaga.
@@ -77,6 +82,15 @@ service cloud.firestore {
         && request.resource.data.familyCode is string
         && request.resource.data.familyCode != ''
         && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Registo de mapas (código único).
+    match /maps/{codigo} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.code == codigo;
       allow update, delete: if false;
     }
 
