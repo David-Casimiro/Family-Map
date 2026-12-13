@@ -8,7 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  collection, query, where, orderBy, limit, onSnapshot, addDoc, serverTimestamp, arrayUnion,
+  collection, query, where, orderBy, limit, onSnapshot, addDoc, serverTimestamp, arrayUnion, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 // Foto de perfil: salva como imagem pequena (base64) no Firestore,
 // no campo photoURL do usuário — sem usar o Storage (que exige Blaze pago).
@@ -319,6 +319,7 @@ function abrirSheet({ titulo, texto = "", rotulo = "", valor = "", placeholder =
   entrada.maxLength = maxLength;
   entrada.placeholder = placeholder || "";
   $("sheet-confirmar").textContent = textoConfirmar;
+  $("sheet-confirmar").disabled = false;
   sheetAoConfirmar = aoConfirmar || null;
   $("overlay-sheet").classList.remove("oculto");
   $("sheet").classList.remove("oculto");
@@ -455,11 +456,15 @@ function pararCompartilhamento() {
 
 // --- Salas (rooms) ---
 function normalizarSala(nome) {
-  return String(nome || "").trim().toLowerCase().replace(/\s+/g, "-");
+  return String(nome || "")
+    .trim().toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // sem acentos
+    .replace(/\s+/g, "-");
 }
-// Código do mapa é SEMPRE normalizado (minúsculas, espaços viram hífen):
-// o Firestore é case-sensitive, então "Casimiros" e "casimiros" seriam
-// mapas diferentes e os membros nunca se veriam.
+// Código do mapa é SEMPRE normalizado (minúsculas, sem acentos, espaços
+// viram hífen): o Firestore é case-sensitive, então "Casimiros",
+// "casímiros" e "casimiros" seriam mapas diferentes e os membros
+// nunca se veriam. Um código = uma única sala.
 function salaAtual() {
   return normalizarSala(perfil?.currentRoom || perfil?.familyCode || "");
 }
@@ -538,30 +543,148 @@ async function trocarSala(nova) {
     mostrarErro("Não foi possível trocar de mapa: " + (err?.message || err));
   }
 }
-async function adicionarSala(nova) {
-  nova = normalizarSala(nova);
-  if (!nova) return;
+// --- Registo de mapas: um código = uma única sala ---
+// maps/{codigo} tem o código normalizado como ID do documento, o que
+// garante unicidade: não nascem duas salas com o mesmo código, e
+// "Entrar num mapa" com código errado já não cria uma sala vazia nova.
+function ehSemPermissaoMapas(err) {
+  return err?.code === "permission-denied" || err?.code === "firestore/permission-denied";
+}
+function registarSemPermissaoMapas() {
+  // Janela entre publicar o site e publicar as regras no Firebase:
+  // sem permissão em maps, segue o comportamento anterior sem bloquear.
+  registrarDiagnostico("MAPA", "Registo de mapas ainda sem permissão, a usar comportamento anterior.");
+}
+async function mapaExiste(codigo) {
+  const snap = await getDoc(doc(db, "maps", normalizarSala(codigo)));
+  return snap.exists();
+}
+async function existeUsuarioLegadoNoMapa(codigo) {
+  // Mapas antigos (antes do registo) só existem como familyCodes nos users.
+  const snap = await getDocs(query(
+    collection(db, "users"),
+    where("familyCodes", "array-contains", normalizarSala(codigo)),
+    limit(1)
+  ));
+  return !snap.empty;
+}
+// Cria maps/{codigo} em transação (get + set só se não existir), para
+// dois aparelhos a criar ao mesmo tempo não gerarem salas duplicadas.
+// Devolve true se criou agora, false se já existia.
+async function criarMapaComCodigo(codigo) {
+  codigo = normalizarSala(codigo);
+  return runTransaction(db, async (tx) => {
+    const ref = doc(db, "maps", codigo);
+    const snap = await tx.get(ref);
+    if (snap.exists()) return false;
+    tx.set(ref, { code: codigo, createdBy: usuario.uid, createdAt: serverTimestamp() });
+    return true;
+  });
+}
+// Garante o registo sem bloquear o fluxo (login, convite, perfil):
+// falha fica no diagnóstico e a pessoa entra na mesma.
+async function garantirRegistoMapa(codigo) {
+  codigo = normalizarSala(codigo);
+  if (!codigo || !usuario) return false;
+  try {
+    const criado = await criarMapaComCodigo(codigo);
+    if (criado) registrarDiagnostico("MAPA", `Mapa "${codigo}" registado.`);
+    return criado;
+  } catch (err) {
+    console.error(err);
+    if (ehSemPermissaoMapas(err)) registarSemPermissaoMapas();
+    else registrarDiagnostico("ERRO", `Registar mapa "${codigo}" falhou: ` + (err?.message || err));
+    return false;
+  }
+}
+// Escreve a entrada do utilizador no mapa e troca para ele.
+async function registarEntradaNoMapa(codigo, mensagem) {
   try {
     await updateDoc(doc(db, "users", usuario.uid), {
-      familyCodes: arrayUnion(nova), currentRoom: nova, familyCode: nova, updatedAt: serverTimestamp(),
+      familyCodes: arrayUnion(codigo), currentRoom: codigo, familyCode: codigo, updatedAt: serverTimestamp(),
     });
     perfil = {
       ...perfil,
-      familyCodes: codigosNormalizados([...(perfil.familyCodes || []), nova]),
-      currentRoom: nova, familyCode: nova,
+      familyCodes: codigosNormalizados([...(perfil.familyCodes || []), codigo]),
+      currentRoom: codigo, familyCode: codigo,
     };
     preencherSalas();
     ouvirFamilia();
-    toast(`Mapa "${nova}" aberto.`);
+    toast(mensagem);
   } catch (err) {
     console.error(err);
     mostrarErro("Não foi possível entrar no mapa: " + (err?.message || err));
+    registrarDiagnostico("ERRO", `Entrar no mapa "${codigo}" falhou: ` + (err?.message || err));
   }
+}
+// Bloqueia Novo/Entrar durante a escrita (duplo toque não duplica).
+async function comBloqueioMapa(operacao) {
+  const botoes = [$("btn-novo-mapa"), $("btn-entrar-mapa")].filter(Boolean);
+  botoes.forEach((b) => { b.disabled = true; });
+  try { await operacao(); }
+  finally { botoes.forEach((b) => { b.disabled = false; }); }
+}
+// "Novo mapa": código já usado NÃO cria outra sala nem entra em silêncio.
+async function criarNovoMapa(valor) {
+  const codigo = normalizarSala(valor);
+  if (!codigo) return;
+  await comBloqueioMapa(async () => {
+    try {
+      if (await mapaExiste(codigo) || await existeUsuarioLegadoNoMapa(codigo)) {
+        mostrarErro("Já existe um mapa com esse código. Use Entrar num mapa para entrar nele, ou escolha outro código.");
+        registrarDiagnostico("MAPA", `Novo mapa recusado: código "${codigo}" já existe.`);
+        return;
+      }
+      if (!await criarMapaComCodigo(codigo)) {
+        // Outro aparelho criou no mesmo instante (corrida da transação).
+        mostrarErro("Já existe um mapa com esse código. Use Entrar num mapa para entrar nele, ou escolha outro código.");
+        registrarDiagnostico("MAPA", `Novo mapa recusado: código "${codigo}" criado ao mesmo tempo noutro aparelho.`);
+        return;
+      }
+    } catch (err) {
+      console.error(err);
+      if (!ehSemPermissaoMapas(err)) {
+        mostrarErro("Não foi possível criar o mapa: " + (err?.message || err));
+        registrarDiagnostico("ERRO", `Criar mapa "${codigo}" falhou: ` + (err?.message || err));
+        return;
+      }
+      registarSemPermissaoMapas(); // regras ainda por publicar: fluxo antigo
+    }
+    await registarEntradaNoMapa(codigo, `Mapa "${codigo}" criado.`);
+  });
+}
+// "Entrar num mapa": só entra se o mapa existir; nunca cria sala nova.
+async function entrarNumMapaExistente(valor) {
+  const codigo = normalizarSala(valor);
+  if (!codigo) return;
+  await comBloqueioMapa(async () => {
+    try {
+      if (!await mapaExiste(codigo)) {
+        if (!await existeUsuarioLegadoNoMapa(codigo)) {
+          mostrarErro("Mapa não encontrado. Confira o código — entrar não cria mapa novo.");
+          registrarDiagnostico("MAPA", `Entrar recusado: mapa "${codigo}" não existe.`);
+          return;
+        }
+        await garantirRegistoMapa(codigo); // migra o mapa legado para o registo
+      }
+    } catch (err) {
+      console.error(err);
+      if (!ehSemPermissaoMapas(err)) {
+        mostrarErro("Não foi possível verificar o mapa: " + (err?.message || err));
+        registrarDiagnostico("ERRO", `Verificar mapa "${codigo}" falhou: ` + (err?.message || err));
+        return;
+      }
+      registarSemPermissaoMapas(); // regras ainda por publicar: fluxo antigo
+    }
+    await registarEntradaNoMapa(codigo, `Mapa "${codigo}" aberto.`);
+  });
 }
 
 // Sair de um mapa: remove o mapa só da lista do usuário atual.
 // O mapa continua existindo para os outros membros; lugares e outros
-// usuários não são apagados. Não confundir com excluir o mapa para todos.
+// usuários não são apagados, e o registo maps/{codigo} também fica —
+// o código continua reservado e ninguém recria a sala por cima.
+// Não confundir com excluir o mapa para todos.
 async function sairDoMapa(nome) {
   nome = normalizarSala(nome);
   if (!nome) return;
@@ -691,6 +814,7 @@ async function responderConvite(convite, aceitar, botoes) {
   try {
     if (aceitar) {
       if (!mapaCodigo) throw new Error("convite sem código de mapa válido");
+      await garantirRegistoMapa(mapaCodigo); // convite de mapa legado também regista
       await updateDoc(doc(db, "users", usuario.uid), {
         familyCodes: arrayUnion(mapaCodigo),
         currentRoom: mapaCodigo,
@@ -1420,13 +1544,13 @@ if (auth) {
     fecharMenu();
     abrirSheet({
       titulo: "Novo mapa",
-      texto: "Escolha um nome para o novo mapa. Quem tiver o código entra nele.",
+      texto: "Escolha um código novo para o mapa. Se já existir um mapa com esse código, não é criada outra sala.",
       rotulo: "Nome do mapa",
       placeholder: "Ex.: familia-silva",
       textoConfirmar: "Criar mapa",
       aoConfirmar: async (valor) => {
         if (!normalizarSala(valor)) { toast("Digite um nome para o mapa."); return; }
-        await adicionarSala(valor);
+        await criarNovoMapa(valor);
       },
     });
   });
@@ -1434,13 +1558,13 @@ if (auth) {
     fecharMenu();
     abrirSheet({
       titulo: "Entrar num mapa",
-      texto: "Digite o código do mapa para entrar nele.",
+      texto: "Digite o código exato do mapa para entrar nele. Entrar não cria mapa novo.",
       rotulo: "Código do mapa",
       placeholder: "Ex.: familia-silva",
       textoConfirmar: "Entrar no mapa",
       aoConfirmar: async (valor) => {
         if (!normalizarSala(valor)) { toast("Digite o código do mapa."); return; }
-        await adicionarSala(valor);
+        await entrarNumMapaExistente(valor);
       },
     });
   });
@@ -1464,6 +1588,7 @@ if (auth) {
   $("sheet-confirmar").addEventListener("click", () => {
     const valor = $("sheet-entrada").value.trim();
     const cb = sheetAoConfirmar;
+    $("sheet-confirmar").disabled = true; // duplo toque não repete a escrita
     fecharSheet();
     if (cb) cb(valor);
   });
@@ -1552,6 +1677,9 @@ if (auth) {
       const emailAtual = normalizarEmail(usuario.email);
       // Em somente-visualização não se mexe em sharing: quem manda
       // no pausar/retomar é o celular (nem true nem false daqui).
+      // Primeiro mapa da conta: entrar-ou-criar. Se o código já
+      // existir, entra nele (família a juntar-se); se não, regista.
+      await garantirRegistoMapa(codigo);
       const sharingPerfil = somenteVisualizacao
         ? (perfil?.sharing !== undefined ? { sharing: perfil.sharing } : {})
         : { sharing: true };
@@ -1688,6 +1816,12 @@ mostrarTela("auth");
         }
       } else {
         perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado, ...(emailAtual ? { email: emailAtual } : {}) };
+      }
+      // Regista os mapas legados do utilizador (casimiros, teste…):
+      // a partir daí o código fica único e "Entrar" encontra a sala.
+      // Falha aqui fica no diagnóstico e não bloqueia a entrada.
+      for (const codigo of salasNormalizadas) {
+        await garantirRegistoMapa(codigo);
       }
       compartilhando = perfil.sharing !== false;
       await entrarNoApp();
