@@ -1,7 +1,7 @@
 // Family Tracker — service worker (PWA): permite instalar como app.
 // Estratégia network-first para sempre servir a versão mais nova.
-const CACHE = "family-tracker-v2";
-const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./assets/default-avatar.svg"];
+const CACHE = "family-tracker-v3";
+const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./assets/default-avatar.svg", "./assets/icon.svg", "./assets/icon-maskable.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

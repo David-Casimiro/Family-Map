@@ -247,7 +247,7 @@ let convitesUid = null; // uid do listener atual (evita duplicar)
 let estadoLugares = {}; // "uid|placeId" -> dentro (true/false)
 try { estadoLugares = JSON.parse(localStorage.getItem("ft-estado-lugares") || "{}"); } catch { estadoLugares = {}; }
 
-const CORES = ["#2563eb", "#16a34a", "#dc2626", "#d97706", "#7c3aed", "#0891b2", "#db2777"];
+const CORES = ["#a05e2c", "#3f7a34", "#b91c1c", "#d97706", "#7c3aed", "#0f766e", "#db2777"]; // identidade por pessoa (tons terrosos, sem azul da marca antiga)
 function corDe(nome) {
   let h = 0;
   for (const c of String(nome || "?")) h = (h * 31 + c.charCodeAt(0)) % 997;
@@ -393,7 +393,7 @@ function iniciarMapa() {
 }
 function marcadorDe(membro, pausado) {
   // Pausado/offline: marcador cinza e translúcido, na última posição salva.
-  const cor = pausado ? "#94a3b8" : corDe(membro.name);
+  const cor = pausado ? "#8a877f" : corDe(membro.name);
   const icone = L.divIcon({
     className: "",
     html: `<div style="background:${cor};color:#fff;width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-weight:700;${pausado ? "opacity:0.6;" : ""}">${(membro.name || "?")[0].toUpperCase()}</div>`,
@@ -1105,12 +1105,12 @@ function ouvirFamilia() {
           const c = circulosLugares.get(p.id);
           c.setLatLng([p.lat, p.lng]);
           c.setRadius(p.radius || RAIO_LUGAR_PADRAO);
-          c.setStyle({ color: ehPublicado ? "#2563eb" : "#7c3aed" });
+          c.setStyle({ color: ehPublicado ? "#a05e2c" : "#5f7355", fillColor: ehPublicado ? "#a05e2c" : "#5f7355" });
           c.setPopupContent(popup);
         } else {
           circulosLugares.set(p.id, L.circle([p.lat, p.lng], {
             radius: p.radius || RAIO_LUGAR_PADRAO,
-            color: ehPublicado ? "#2563eb" : "#7c3aed", fillOpacity: 0.12,
+            color: ehPublicado ? "#a05e2c" : "#5f7355", fillColor: ehPublicado ? "#a05e2c" : "#5f7355", fillOpacity: 0.12,
           }).bindPopup(popup).addTo(mapa));
         }
       }
@@ -1305,7 +1305,7 @@ function mostrarPontoEscolhido() {
   if (!pontoEscolhido) return;
   if (marcadorPontoEscolhido && mapa) mapa.removeLayer(marcadorPontoEscolhido);
   marcadorPontoEscolhido = L.circleMarker([pontoEscolhido.lat, pontoEscolhido.lng], {
-    radius: 8, color: "#2563eb", fillColor: "#2563eb", fillOpacity: 0.8,
+    radius: 8, color: "#ffffff", weight: 2, fillColor: "#c07f3e", fillOpacity: 0.95,
   }).addTo(mapa);
   $("ponto-escolhido").classList.remove("oculto");
   atualizarTextoBotaoAdicionar();

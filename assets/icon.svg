@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Family Tracker">
+  <!-- Ícone Family Tracker (13/12/2026) — identidade Casium: grafite + cobre.
+       Alfinete de mapa em cobre com nó central, irmão do "C" da Casium e
+       da logo do AmpBass. Vetor limpo, sem azul, legível em ícone pequeno. -->
+  <defs>
+    <linearGradient id="copper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e8b07d"/>
+      <stop offset="45%" stop-color="#c47b3a"/>
+      <stop offset="100%" stop-color="#8f5524"/>
+    </linearGradient>
+    <linearGradient id="graphite" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2b2b2f"/>
+      <stop offset="100%" stop-color="#131315"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#graphite)"/>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="none" stroke="#3a3833" stroke-width="4"/>
+  <!-- Alfinete de mapa -->
+  <path d="M256 108c-72 0-130 58-130 130 0 96 130 216 130 216s130-120 130-216c0-72-58-130-130-130z" fill="url(#copper)"/>
+  <circle cx="256" cy="238" r="54" fill="#17171a"/>
+  <circle cx="256" cy="238" r="22" fill="#e8b07d"/>
+</svg>

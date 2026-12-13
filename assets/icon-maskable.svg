@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Family Tracker">
+  <!-- Versão maskable: fundo grafite sangrado, alfinete na zona segura. -->
+  <defs>
+    <linearGradient id="copper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e8b07d"/>
+      <stop offset="45%" stop-color="#c47b3a"/>
+      <stop offset="100%" stop-color="#8f5524"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#17171a"/>
+  <path d="M256 128c-60 0-108 48-108 108 0 80 108 180 108 180s108-100 108-180c0-60-48-108-108-108z" fill="url(#copper)"/>
+  <circle cx="256" cy="236" r="45" fill="#17171a"/>
+  <circle cx="256" cy="236" r="18" fill="#e8b07d"/>
+</svg>

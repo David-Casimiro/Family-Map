@@ -1,30 +1,49 @@
-/* Family Tracker — mobile-first, tema claro e alto contraste */
+/* Family Tracker — mobile-first.
+   Identidade Casium (grafite + cobre, sem azul) + padrão de componentes
+   dos espaços (cartão surface raio 14, chips, etiquetas mono), como no
+   SynTeclado e no AmpBass (13/12/2026). Só cores e design: lógica,
+   Firebase e textos de funcionalidade intactos. Cores de estado
+   (online/pausado/offline, erro, aviso) seguem semânticas — nunca só
+   cobre — para não confundir. Sem fonte externa: IBM Plex entra se já
+   estiver no aparelho; senão, fonte do sistema. */
 :root {
-  --azul: #2563eb;
-  --azul-escuro: #1d4ed8;
-  --verde: #16a34a;
-  --vermelho: #dc2626;
-  --fundo: #f1f5f9;
-  --cartao: #ffffff;
-  --texto: #0f172a;
-  --texto-suave: #475569;
-  --borda: #cbd5e1;
-  --raio: 12px;
+  color-scheme: light dark;
+  /* Casium — tema claro */
+  --bg: #f2f1ee; --surface: #ffffff; --surface-alt: #e9e7e2;
+  --text: #1d1d20; --dim: #55534e; --border: #d8d5cd;
+  --accent: #a05e2c; --accent-bright: #c07f3e; --accent-soft: #f0e2cf;
+  --on-accent: #1c130a; --graphite: #17171a; --graphite-2: #1f1f23;
+  --on-dark: #ece9e2; --on-dark-2: #a9a49a;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgb(23 23 26 / .06), 0 8px 24px rgb(23 23 26 / .06);
+  /* nomes antigos do app, mesmos papéis */
+  --fundo: var(--bg); --cartao: var(--surface); --texto: var(--text);
+  --texto-suave: var(--dim); --borda: var(--border); --raio: var(--radius);
+  /* semânticos fora da marca */
+  --verde: #3f7a34; --vermelho: #b91c1c; --ambar: #b97a0c; --cinza-off: #8a877f;
+  --erro-bg: #fdf0ee; --erro-borda: #eec9c2; --erro-texto: #8c2b1d;
+  --aviso-bg: #f7ead2; --aviso-borda: #d9a441; --aviso-texto: #7a4a00;
+  --overlay: rgb(23 23 26 / .55);
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
   background: var(--fundo);
   color: var(--texto);
   line-height: 1.5;
 }
 
 header {
-  background: var(--azul);
-  color: #fff;
+  background: rgb(23 23 26 / .94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--on-dark);
+  border-bottom: 1px solid #33322f;
   padding: calc(0.9rem + env(safe-area-inset-top)) 1rem 0.9rem;
   display: flex;
   align-items: center;
@@ -35,8 +54,8 @@ header {
   z-index: 1000;
 }
 
-header h1 { font-size: 1.15rem; margin: 0; }
-header p { margin: 0; font-size: 0.85rem; opacity: 0.9; }
+header h1 { font-size: 1.05rem; margin: 0; letter-spacing: .14em; text-transform: uppercase; }
+header p { margin: 0; font-size: 0.85rem; color: var(--on-dark-2); }
 
 main { max-width: 960px; margin: 0 auto; padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom)); }
 
@@ -44,6 +63,7 @@ main { max-width: 960px; margin: 0 auto; padding: 1rem 1rem calc(1rem + env(safe
   background: var(--cartao);
   border: 1px solid var(--borda);
   border-radius: var(--raio);
+  box-shadow: var(--shadow);
   padding: 1rem;
   margin-bottom: 1rem;
 }
@@ -51,41 +71,57 @@ main { max-width: 960px; margin: 0 auto; padding: 1rem 1rem calc(1rem + env(safe
 h2 { margin: 0 0 0.75rem; font-size: 1.05rem; }
 h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
 
-label { display: block; font-size: 0.9rem; margin: 0.6rem 0 0.25rem; }
+label { display: block; font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.72rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--texto-suave); margin: 0.7rem 0 0.3rem; }
+label.consentimento { font-family: inherit; font-size: 0.9rem; letter-spacing: normal;
+  text-transform: none; font-weight: 400; }
 
 input, select {
   width: 100%;
-  padding: 0.7rem;
+  min-height: 48px;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface);
+  color: var(--texto);
   border: 1px solid var(--borda);
-  border-radius: 8px;
+  border-radius: 12px;
   font-size: 1rem;
+  font-family: inherit;
 }
+input[type="checkbox"] { accent-color: var(--accent); }
 
 button {
-  border: none;
-  border-radius: 8px;
-  padding: 0.75rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  min-height: 48px;
+  padding: 0.75rem 1.1rem;
   font-size: 1rem;
+  font-weight: 600;
+  font-family: inherit;
   cursor: pointer;
-  background: var(--azul);
-  color: #fff;
+  background: var(--accent-bright);
+  color: var(--on-accent);
   width: 100%;
   margin-top: 0.75rem;
 }
 
-button:hover { background: var(--azul-escuro); }
+button:hover { background: var(--accent); color: #fff; }
+button:active { transform: translateY(1px); }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
-button.secundario { background: #e2e8f0; color: var(--texto); }
-button.perigo { background: var(--vermelho); }
-button.pausado { background: var(--verde); }
+button.secundario { background: var(--surface-alt); color: var(--texto); border-color: var(--borda); }
+button.secundario:hover { background: var(--accent-soft); color: var(--texto); }
+button.perigo { background: var(--vermelho); color: #fff; }
+button.perigo:hover { background: #991b1b; color: #fff; }
+button.pausado { background: var(--verde); color: #fff; }
+button.pausado:hover { background: #33652b; color: #fff; }
 
-#map { height: 40vh; min-height: 260px; border-radius: var(--raio); border: 1px solid var(--borda); }
+#map { height: 40vh; min-height: 260px; border-radius: var(--raio); border: 1px solid var(--borda); box-shadow: var(--shadow); background: var(--surface-alt); }
 
 #banner-erro {
   display: none;
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
+  background: var(--erro-bg);
+  border: 1px solid var(--erro-borda);
+  color: var(--erro-texto);
   border-radius: var(--raio);
   padding: 0.9rem 1rem;
   margin-bottom: 1rem;
@@ -98,8 +134,10 @@ button.pausado { background: var(--verde); }
   left: 50%;
   bottom: calc(1rem + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  background: var(--texto);
-  color: #fff;
+  background: var(--graphite);
+  color: var(--on-dark);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow);
   padding: 0.7rem 1rem;
   border-radius: 999px;
   font-size: 0.9rem;
@@ -114,19 +152,19 @@ button.pausado { background: var(--verde); }
   align-items: center;
   gap: 0.75rem;
   padding: 0.6rem 0;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--borda);
 }
 
 .membro:first-of-type, .lugar:first-of-type { border-top: none; }
 
-.membro img, .lugar img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.membro img, .lugar img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent-soft); }
 .membro .info, .lugar .info { flex: 1; min-width: 0; }
 .membro .nome, .lugar .nome { font-weight: 600; }
-.membro button { width: auto; min-height: 44px; min-width: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; flex-shrink: 0; }
+.membro button { width: auto; min-height: 48px; min-width: 48px; padding: 0.4rem 0.7rem; font-size: 0.85rem; flex-shrink: 0; }
 .membro .status, .lugar .status { font-size: 0.85rem; color: var(--texto-suave); }
 .bolinha { width: 10px; height: 10px; border-radius: 50%; background: var(--verde); flex-shrink: 0; }
-.bolinha.pausado { background: #f59e0b; }
-.bolinha.offline { background: #94a3b8; }
+.bolinha.pausado { background: var(--ambar); }
+.bolinha.offline { background: var(--cinza-off); }
 
 .consentimento { font-size: 0.9rem; color: var(--texto-suave); }
 .consentimento input { width: auto; }
@@ -146,36 +184,38 @@ button.pausado { background: var(--verde); }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --azul: #3b82f6;
-    --azul-escuro: #2563eb;
-    --fundo: #0f172a;
-    --cartao: #1e293b;
-    --texto: #f1f5f9;
-    --texto-suave: #94a3b8;
-    --borda: #334155;
+    /* Casium — tema escuro */
+    --bg: #131315; --surface: #1c1c1f; --surface-alt: #232326;
+    --text: #ece9e2; --dim: #a9a49a; --border: #33322f;
+    --accent: #cf8a4b; --accent-bright: #e0a05e; --accent-soft: #3a2c1e;
+    --shadow: 0 1px 2px rgb(0 0 0 / .35), 0 8px 24px rgb(0 0 0 / .3);
+    --verde: #9db38d; --vermelho: #f87171; --ambar: #d99a26; --cinza-off: #6e6a61;
+    --erro-bg: #2b1a17; --erro-borda: #6e3a32; --erro-texto: #f0c9c0;
+    --aviso-bg: #2e2113; --aviso-borda: #8a5a1e; --aviso-texto: #f2c879;
   }
-  input, select { background: #0f172a; color: var(--texto); }
-  button.secundario { background: #334155; color: var(--texto); }
-  .membro, .lugar { border-top-color: #334155; }
-  #banner-erro { background: #450a0a; border-color: #7f1d1d; color: #fecaca; }
-  #toast { background: #e2e8f0; color: #0f172a; }
+  button:hover { background: var(--accent); color: var(--on-accent); }
+  button.perigo { background: #991b1b; color: #fff; }
+  button.pausado { background: #3f5a34; color: #fff; }
+  button.pausado:hover { background: #4c6b40; color: #fff; }
   .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9); }
 }
 
 /* Ações do cabeçalho (perfil + hambúrguer) */
 .acoes-cabecalho { display: flex; gap: 0.5rem; align-items: center; }
-#btn-menu { width: auto; min-width: 44px; min-height: 44px; padding: 0.5rem 0.8rem; font-size: 1.25rem; line-height: 1; margin-top: 0; flex-shrink: 0; }
-#btn-notificacoes { position: relative; width: auto; min-width: 44px; min-height: 44px; padding: 0.5rem 0.8rem; font-size: 1.1rem; line-height: 1; margin-top: 0; flex-shrink: 0; }
+header button.secundario { background: var(--graphite-2); color: var(--on-dark); border-color: #3a3833; }
+header button.secundario:hover { background: #2b2b2f; color: var(--on-dark); }
+#btn-menu { width: auto; min-width: 48px; min-height: 48px; padding: 0.5rem 0.8rem; font-size: 1.25rem; line-height: 1; margin-top: 0; flex-shrink: 0; }
+#btn-notificacoes { position: relative; width: auto; min-width: 48px; min-height: 48px; padding: 0.5rem 0.8rem; font-size: 1.1rem; line-height: 1; margin-top: 0; flex-shrink: 0; }
 .badge-notificacoes { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--vermelho); color: #fff; font-size: 0.75rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 
 /* Perfil no cabeçalho */
 #perfil-cabecalho { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-#foto-cabecalho { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255, 255, 255, 0.7); flex-shrink: 0; }
+#foto-cabecalho { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent); flex-shrink: 0; }
 #nome-cabecalho { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
 
 /* Menu lateral (drawer) pela direita + overlay */
-#overlay-menu { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); z-index: 3000; }
-#menu-lateral { position: fixed; top: 0; right: 0; bottom: 0; width: 280px; max-width: 85vw; background: var(--cartao); color: var(--texto); z-index: 3001; transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; box-shadow: -2px 0 12px rgba(0, 0, 0, 0.25); }
+#overlay-menu { position: fixed; inset: 0; background: var(--overlay); z-index: 3000; }
+#menu-lateral { position: fixed; top: 0; right: 0; bottom: 0; width: 280px; max-width: 85vw; background: var(--cartao); color: var(--texto); z-index: 3001; transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; box-shadow: -8px 0 32px rgb(0 0 0 / .3); border-left: 1px solid var(--borda); }
 #menu-lateral.aberto { transform: translateX(0); }
 .menu-perfil { display: flex; align-items: center; gap: 0.75rem; padding: 1rem; border-bottom: 1px solid var(--borda); }
 #foto-menu { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
@@ -184,11 +224,11 @@ button.pausado { background: var(--verde); }
 #menu-lateral nav h3 { margin: 0 0 0.5rem; }
 #lista-mapas { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
 #lista-mapas .mapa-item { text-align: left; margin-top: 0; }
-#lista-mapas .mapa-item.mapa-atual { background: var(--azul); color: #fff; }
-/* Linha de cada mapa: botão do nome (trocar) + botão "Sair" (alvo ≥ 44px). */
+#lista-mapas .mapa-item.mapa-atual { background: var(--accent-bright); color: var(--on-accent); border-color: transparent; }
+/* Linha de cada mapa: botão do nome (trocar) + botão "Sair" (alvo ≥ 48px). */
 .mapa-linha { display: flex; gap: 0.5rem; align-items: stretch; }
 .mapa-linha .mapa-item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mapa-linha .mapa-sair { width: auto; min-width: 44px; min-height: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
+.mapa-linha .mapa-sair { width: auto; min-width: 48px; min-height: 48px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
 #menu-lateral nav > button { margin-top: 0.5rem; }
 #secao-notificacoes { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--borda); }
 #secao-notificacoes h3 { margin-bottom: 0.25rem; }
@@ -197,7 +237,7 @@ button.pausado { background: var(--verde); }
 .convite-item .nome { font-weight: 600; overflow-wrap: anywhere; }
 .convite-item .status { font-size: 0.85rem; color: var(--texto-suave); }
 .convite-acoes { display: flex; gap: 0.5rem; }
-.convite-acoes button { flex: 1; min-height: 44px; margin-top: 0.5rem; }
+.convite-acoes button { flex: 1; min-height: 48px; margin-top: 0.5rem; }
 .menu-rodape { padding: 1rem; border-top: 1px solid var(--borda); }
 .menu-rodape button { margin-top: 0; }
 #menu-lateral #btn-sair { width: 100%; padding: 0.75rem 1rem; font-size: 1rem; }
@@ -208,13 +248,13 @@ button.pausado { background: var(--verde); }
 /* Abas de lugares frequentes */
 .abas { display: flex; gap: 0.5rem; margin: 0.75rem 0 0.25rem; }
 .abas button { flex: 1; margin-top: 0; }
-.abas button.aba-ativa { background: var(--azul); color: #fff; }
+.abas button.aba-ativa { background: var(--accent-bright); color: var(--on-accent); border-color: transparent; }
 
-/* Botão Sair (antes inline no HTML) e Excluir do lugar: alvo de toque ≥ 44px. */
-#btn-sair { width: auto; min-height: 44px; padding: 0.5rem 0.9rem; font-size: 0.9rem; margin-top: 0; flex-shrink: 0; }
-.lugar button { width: auto; min-height: 44px; min-width: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
+/* Botão Sair (antes inline no HTML) e Excluir do lugar: alvo de toque ≥ 48px. */
+#btn-sair { width: auto; min-height: 48px; padding: 0.5rem 0.9rem; font-size: 0.9rem; margin-top: 0; flex-shrink: 0; }
+.lugar button { width: auto; min-height: 48px; min-width: 48px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; flex-shrink: 0; }
 
-/* Zoom do mapa com alvo de toque ≥ 44px (o padrão do Leaflet é 30px). */
+/* Zoom do mapa com alvo de toque ≥ 48px (o padrão do Leaflet é 30px). */
 .leaflet-control-zoom a,
 .leaflet-touch .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
 
@@ -258,7 +298,7 @@ button.pausado { background: var(--verde); }
 }
 
 /* Painel inferior (bottom sheet) para criar/entrar em mapa e confirmar exclusão. */
-#overlay-sheet { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); z-index: 3000; }
+#overlay-sheet { position: fixed; inset: 0; background: var(--overlay); z-index: 3000; }
 .sheet {
   position: fixed;
   left: 0;
@@ -267,9 +307,9 @@ button.pausado { background: var(--verde); }
   z-index: 3002;
   background: var(--cartao);
   color: var(--texto);
-  border-radius: 16px 16px 0 0;
+  border-radius: 20px 20px 0 0; border-top: 1px solid var(--borda);
   padding: 0.75rem 1rem calc(1rem + env(safe-area-inset-bottom));
-  box-shadow: 0 -2px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 -8px 32px rgb(0 0 0 / .3);
   transform: translateY(100%);
   transition: transform 0.25s ease;
 }
@@ -279,29 +319,25 @@ button.pausado { background: var(--verde); }
 .sheet-botoes { display: flex; gap: 0.5rem; }
 .sheet-botoes button { flex: 1; }
 
-/* Lugares frequentes: Editar + Excluir lado a lado (alvo ≥ 44px). */
+/* Lugares frequentes: Editar + Excluir lado a lado (alvo ≥ 48px). */
 .lugar-acoes { display: flex; gap: 0.5rem; flex-shrink: 0; }
 
 /* Endereço do membro (item 5): dentro do .info, cor suave, quebra de linha. */
 .endereco { font-size: 0.85rem; color: var(--texto-suave); overflow-wrap: anywhere; margin-top: 0.15rem; }
 
 /* Histórico de chegadas/saídas: mesma linha dos lugares. */
-.historico-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid #e2e8f0; }
+.historico-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--borda); }
 .historico-item:first-of-type { border-top: none; }
 .historico-item .info { flex: 1; min-width: 0; }
 .historico-item .nome { font-weight: 600; }
 .historico-item .status { font-size: 0.85rem; color: var(--texto-suave); }
 
-/* Modo "escolher lugar no mapa": mira no cursor e contorno azul no mapa. */
-#map.escolhendo-lugar { cursor: crosshair; outline: 3px solid var(--azul); outline-offset: -3px; }
+/* Modo "escolher lugar no mapa": mira no cursor e contorno cobre no mapa. */
+#map.escolhendo-lugar { cursor: crosshair; outline: 3px solid var(--accent-bright); outline-offset: -3px; }
 #ponto-escolhido { margin-top: 0.5rem; }
-#ponto-escolhido button { width: auto; min-height: 44px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; }
+#ponto-escolhido button { width: auto; min-height: 48px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin-top: 0; }
 
-@media (prefers-color-scheme: dark) {
-  .historico-item { border-top-color: #334155; }
-}
-
-:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Somente-visualização (computador/tablet): único aviso, barra fixa
    na parte inferior da tela — centrada e com largura máxima legível
@@ -316,9 +352,9 @@ button.pausado { background: var(--verde); }
   width: min(560px, calc(100vw - 2rem));
   z-index: 1400;
   pointer-events: none;
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #f59e0b;
+  background: var(--aviso-bg);
+  color: var(--aviso-texto);
+  border: 1px solid var(--aviso-borda);
   border-radius: 999px;
   padding: 0.65rem 1rem;
   font-weight: 600;
@@ -340,23 +376,44 @@ body.somente-visualizacao .leaflet-bottom { bottom: 4.5rem; }
   body.somente-visualizacao main { padding-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 }
 .membro .nota-pausa { font-size: 0.75rem; color: var(--texto-suave); max-width: 90px; flex-shrink: 0; }
-@media (prefers-color-scheme: dark) {
-  .faixa-visualizacao { background: #451a03; color: #fde68a; border-color: #b45309; }
-}
 
 /* Diagnóstico visível (padrão dos scripts: pré-checagem + log + próximo passo) */
 .status-conexao { margin: 0.15rem 0 0; font-size: 0.8rem; font-weight: 600; }
 .status-conexao::before { content: "● "; }
-.status-conexao.ok { color: #bbf7d0; }
-.status-conexao.alerta { color: #fde68a; }
-.status-conexao.erro { color: #fecaca; }
-.diagnostico-texto { white-space: pre-wrap; word-break: break-word; font-size: 0.82rem; background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 0.75rem; max-height: 50vh; overflow-y: auto; }
+.status-conexao.ok { color: #b7c9a8; }
+.status-conexao.alerta { color: #f2c879; }
+.status-conexao.erro { color: #f3a49a; }
+.diagnostico-texto { white-space: pre-wrap; word-break: break-word; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.82rem; background: var(--fundo); border: 1px solid var(--borda); border-radius: 12px; padding: 0.75rem; max-height: 50vh; overflow-y: auto; }
 
-/* Redefinir senha: mesmo cartão do login, alvos de toque ≥ 44px. */
+/* Redefinir senha: mesmo cartão do login, alvos de toque ≥ 48px. */
 #tela-redefinir-senha { max-width: 480px; margin-left: auto; margin-right: auto; }
 #tela-redefinir-senha input,
-#tela-redefinir-senha button { min-height: 44px; }
+#tela-redefinir-senha button { min-height: 48px; }
 #tela-redefinir-senha button { width: 100%; }
-#btn-ja-recebi-link { min-height: 44px; }
+#btn-ja-recebi-link { min-height: 48px; }
 .erro-redefinir { color: var(--vermelho); font-weight: 600; }
 #redefinir-sucesso p { font-weight: 600; }
+
+/* Controles do Leaflet no padrão dos espaços (cartão surface). */
+.leaflet-bar { border: 1px solid var(--borda) !important; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+.leaflet-bar a { background: var(--surface); color: var(--texto); border-bottom-color: var(--borda); }
+.leaflet-bar a:hover { background: var(--accent-soft); color: var(--texto); }
+.leaflet-popup-content-wrapper { background: var(--surface); color: var(--texto); border-radius: var(--raio); box-shadow: var(--shadow); }
+.leaflet-popup-tip { background: var(--surface); }
+.leaflet-container { font-family: inherit; }
+.leaflet-control-attribution { background: rgb(255 255 255 / .82) !important; color: #55534e; font-size: 0.65rem; }
+.leaflet-control-attribution a { color: var(--accent); }
+@media (prefers-color-scheme: dark) {
+  .leaflet-control-attribution { background: rgb(19 19 21 / .82) !important; color: #a9a49a; }
+}
+
+/* Etiquetas de seção em mono, como as tags da Casium/espaços. */
+.card > h2, #menu-lateral nav h3, .sheet h2 { letter-spacing: .01em; }
+#menu-lateral nav h3, .sheet h2 { font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.78rem; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+.sheet h2 { font-size: 0.95rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  #menu-lateral, .sheet { transition: none; }
+  button:active { transform: none; }
+}
