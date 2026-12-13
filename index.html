@@ -67,6 +67,7 @@
 
     <!-- Mapa / app -->
     <section id="tela-app" class="oculto">
+      <div id="faixa-somente-visualizacao" class="faixa-visualizacao oculto" role="status">💻 Somente visualização — sua localização vem do celular</div>
       <section id="card-configuracoes" class="card oculto">
         <h2>Configurações</h2>
         <img id="config-foto-atual" src="./assets/default-avatar.svg" alt="Foto atual" />
@@ -126,6 +127,7 @@
                 <input id="publicar-lugar" type="checkbox" checked />
                 Publicar para a família
               </label>
+              <p id="aviso-lugar-visualizacao" class="pequeno oculto">Neste aparelho, toque em “Adicionar lugar no mapa” e escolha o ponto — a posição do computador não é usada.</p>
               <button type="submit">Adicionar na minha posição atual</button>
               <button id="btn-escolher-lugar-no-mapa" type="button" class="secundario">Adicionar lugar no mapa</button>
               <div id="ponto-escolhido" class="pequeno oculto">Local escolhido no mapa. <button id="btn-limpar-ponto-escolhido" type="button" class="secundario">Limpar</button></div>
@@ -157,6 +159,7 @@
       <img id="foto-menu" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
       <span id="nome-menu"></span>
     </div>
+    <p id="aparelho-menu" class="aparelho-menu oculto"></p>
     <nav>
       <h3>Mapas</h3>
       <div id="lista-mapas"></div>
