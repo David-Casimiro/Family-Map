@@ -47,6 +47,98 @@ function toast(msg) {
   toastTimer = setTimeout(() => { toastEl.style.display = "none"; }, 4000);
 }
 
+// --- Aparelho: celular compartilha, computador/tablet só visualiza ---
+// Regra do David (2026-12-13): notebook/PC Windows é painel de
+// visualização; a localização consta somente pelo celular, para os
+// dois aparelhos não disputarem a mesma posição no mapa.
+const LARGURA_MAXIMA_CELULAR_DESCONHECIDO_PX = 820;
+const TOQUES_MINIMOS_TABLET_IPADOS = 2; // iPadOS disfarçado de Mac tem toque
+function detectarAparelho(sinais = {}) {
+  const userAgent = String(sinais.userAgent || "");
+  const platform = String(sinais.platform || "");
+  const maxTouchPoints = Number(sinais.maxTouchPoints) || 0;
+  const pointerCoarse = Boolean(sinais.pointerCoarse);
+  const larguraTela = Number(sinais.larguraTela) || 0;
+  const resultado = (tipo, sistema, motivo) => ({
+    tipo, sistema, motivo, somenteVisualizacao: tipo !== "celular",
+  });
+  // Windows é computador mesmo com ecrã tátil.
+  if (/Windows NT/i.test(userAgent) || /^Windows/i.test(platform)) {
+    return resultado("computador", "Windows", "Windows detetado");
+  }
+  if (/iPhone|iPod/i.test(userAgent) || /^(iPhone|iPod)$/i.test(platform)) {
+    return resultado("celular", "iOS", "iPhone/iPod detetado");
+  }
+  if (/iPad/i.test(userAgent) || /^iPad$/i.test(platform)) {
+    return resultado("tablet", "iOS", "iPad detetado");
+  }
+  if (/Android/i.test(userAgent) || /^Android$/i.test(platform)) {
+    return /Mobile/i.test(userAgent)
+      ? resultado("celular", "Android", "Android com Mobile detetado")
+      : resultado("tablet", "Android", "Android sem Mobile (tablet)");
+  }
+  if (/Macintosh|Mac OS X/i.test(userAgent) || /^macOS$/i.test(platform)) {
+    // iPadOS moderno apresenta-se como Mac, mas tem ecrã tátil.
+    return maxTouchPoints >= TOQUES_MINIMOS_TABLET_IPADOS
+      ? resultado("tablet", "iOS", "iPadOS com UA de Mac e toque")
+      : resultado("computador", "macOS", "Mac detetado");
+  }
+  if (/CrOS|X11|Linux/i.test(userAgent) || /^(Linux|Chrome OS)$/i.test(platform)) {
+    return resultado("computador", "Linux", "Linux/ChromeOS detetado");
+  }
+  // Desconhecido: só é celular com toque grosseiro e ecrã pequeno;
+  // nos restantes casos, visualização (fail-safe contra conflito).
+  if (pointerCoarse && larguraTela > 0 && larguraTela <= LARGURA_MAXIMA_CELULAR_DESCONHECIDO_PX) {
+    return resultado("celular", "desconhecido", "toque e ecrã pequeno");
+  }
+  return resultado("computador", "desconhecido", "aparelho não reconhecido");
+}
+function sinaisAparelhoAtual() {
+  return {
+    userAgent: navigator.userAgent || "",
+    platform: navigator.userAgentData?.platform || "",
+    maxTouchPoints: navigator.maxTouchPoints || 0,
+    pointerCoarse: Boolean(window.matchMedia?.("(pointer: coarse)").matches),
+    larguraTela: window.innerWidth || window.screen?.width || 0,
+  };
+}
+const sinaisAparelho = sinaisAparelhoAtual();
+const aparelhoAtual = detectarAparelho(sinaisAparelho);
+const somenteVisualizacao = aparelhoAtual.somenteVisualizacao;
+function rotuloAparelho() {
+  const tipo = aparelhoAtual.tipo[0].toUpperCase() + aparelhoAtual.tipo.slice(1);
+  return `${tipo} ${aparelhoAtual.sistema}`;
+}
+function descricaoModoAparelho() {
+  return somenteVisualizacao
+    ? `${rotuloAparelho()} — somente visualização`
+    : `${rotuloAparelho()} — compartilha localização`;
+}
+function linhasAparelhoDiagnostico() {
+  return [
+    "Aparelho: " + descricaoModoAparelho() + " (" + aparelhoAtual.motivo + ")",
+    "Sinais do aparelho: platform=" + (sinaisAparelho.platform || "—") +
+      " | toque=" + sinaisAparelho.maxTouchPoints +
+      " | pointerCoarse=" + (sinaisAparelho.pointerCoarse ? "sim" : "não") +
+      " | largura=" + sinaisAparelho.larguraTela + "px",
+    "GPS deste aparelho: " + (somenteVisualizacao ? "não usado (somente visualização)" : "usado para compartilhar"),
+  ];
+}
+// Mostra a faixa e a linha do menu só em somente-visualização;
+// no celular a interface fica como estava.
+function aplicarModoAparelho() {
+  const faixa = $("faixa-somente-visualizacao");
+  if (faixa) faixa.classList.toggle("oculto", !somenteVisualizacao);
+  const linhaMenu = $("aparelho-menu");
+  if (linhaMenu) {
+    linhaMenu.textContent = "💻 " + descricaoModoAparelho();
+    linhaMenu.classList.toggle("oculto", !somenteVisualizacao);
+  }
+  const avisoLugar = $("aviso-lugar-visualizacao");
+  if (avisoLugar) avisoLugar.classList.toggle("oculto", !somenteVisualizacao);
+}
+registrarDiagnostico("APARELHO", "Aparelho: " + descricaoModoAparelho() + ".");
+
 // Estado de conexão sempre visível no cabeçalho: separa "sem rede"
 // de "app quebrado" antes de qualquer outra suspeita.
 function atualizarStatusConexao() {
@@ -292,6 +384,13 @@ function esconderCarregandoMapa() {
 
 // --- Localização ---
 function iniciarCompartilhamento() {
+  // Computador/tablet é só painel: não pede GPS nem grava posição,
+  // para não disputar com a localização vinda do celular.
+  if (somenteVisualizacao) {
+    registrarDiagnostico("APARELHO", "GPS não iniciado: somente visualização neste aparelho.");
+    esconderCarregandoMapa();
+    return;
+  }
   if (!("geolocation" in navigator)) {
     mostrarErro("Seu navegador não suporta geolocalização. Tente outro navegador ou aparelho.");
     return;
@@ -798,11 +897,22 @@ function ouvirFamilia() {
         btnPausar.textContent = compartilhando ? "Pausar" : "Retomar";
         btnPausar.classList.toggle("pausado", !compartilhando);
         btnPausar.classList.toggle("perigo", compartilhando);
+        if (somenteVisualizacao) {
+          btnPausar.disabled = true;
+          btnPausar.title = "Pausar/retomar só no celular";
+          btnPausar.setAttribute("aria-label", "Pausar ou retomar compartilhamento (só no celular)");
+        }
         btnPausar.addEventListener("click", async (e) => {
           e.stopPropagation();
           await alternarCompartilhamento();
         });
         div.appendChild(btnPausar);
+        if (somenteVisualizacao) {
+          const nota = document.createElement("span");
+          nota.className = "nota-pausa";
+          nota.textContent = "só no celular";
+          div.appendChild(nota);
+        }
       }
       lista.appendChild(div);
     });
@@ -1055,7 +1165,12 @@ function limparPontoEscolhido() {
 }
 function atualizarTextoBotaoAdicionar() {
   const btn = document.querySelector("#form-lugar button[type=\"submit\"]");
-  if (btn) btn.textContent = pontoEscolhido ? "Adicionar neste local" : "Adicionar na minha posição atual";
+  if (!btn) return;
+  btn.textContent = pontoEscolhido
+    ? "Adicionar neste local"
+    : somenteVisualizacao
+      ? "Adicionar lugar (escolher no mapa)"
+      : "Adicionar na minha posição atual";
 }
 
 // --- Endereço do membro (item 5: Nominatim, só ao clicar) ---
@@ -1182,6 +1297,9 @@ function podarEstadoLugares(idsLugares, uidsMembros) {
 // movimentos. Os movimentos dos outros chegam pelo histórico (placeEvents)
 // e dão toast lá — aqui não se escreve nem se avisa por eles.
 function checarLugares(membro) {
+  // Em visualização, a posição no snapshot vem do celular: quem
+  // regista entrada/saída é o celular, nunca o painel do computador.
+  if (somenteVisualizacao) return;
   if (typeof membro.lat !== "number") return;
   if (!usuario || membro.uid !== usuario.uid) return;
   for (const [id, circulo] of circulosLugares) {
@@ -1432,13 +1550,18 @@ if (auth) {
     const salas = codigosNormalizados([...(perfil?.familyCodes || []), perfil?.familyCode, perfil?.currentRoom, codigo]);
     try {
       const emailAtual = normalizarEmail(usuario.email);
+      // Em somente-visualização não se mexe em sharing: quem manda
+      // no pausar/retomar é o celular (nem true nem false daqui).
+      const sharingPerfil = somenteVisualizacao
+        ? (perfil?.sharing !== undefined ? { sharing: perfil.sharing } : {})
+        : { sharing: true };
       await setDoc(doc(db, "users", usuario.uid), {
         name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL,
         ...(emailAtual ? { email: emailAtual } : {}),
-        sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        ...sharingPerfil, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
       }, { merge: true });
-      compartilhando = true;
-      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL, sharing: true, ...(emailAtual ? { email: emailAtual } : {}) };
+      compartilhando = somenteVisualizacao ? perfil?.sharing !== false : true;
+      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL, ...sharingPerfil, ...(emailAtual ? { email: emailAtual } : {}) };
       await entrarNoApp();
     } catch (err) {
       console.error(err);
@@ -1472,6 +1595,7 @@ async function montarDiagnostico() {
     "Mapa (Leaflet) carregado: " + simNao(typeof L !== "undefined"),
     "Service worker suportado: " + simNao("serviceWorker" in navigator),
     "App instalado (standalone): " + simNao(window.matchMedia("(display-mode: standalone)").matches),
+    ...linhasAparelhoDiagnostico(),
     "Compartilhando localização: " + simNao(compartilhando),
     "Última posição enviada: " + (ultimaPosicaoEnviadaEm ? ultimaPosicaoEnviadaEm.toLocaleTimeString("pt-BR") : "nenhuma nesta sessão"),
     "",
@@ -1576,6 +1700,8 @@ mostrarTela("auth");
 
 async function entrarNoApp() {
   mostrarTela("app");
+  aplicarModoAparelho();
+  atualizarTextoBotaoAdicionar();
   iniciarMapa();
   if (mapa) setTimeout(() => mapa.invalidateSize(), 100);
   // Item 4: se já há última posição salva, centraliza nela e tira o véu;
@@ -1584,8 +1710,12 @@ async function entrarNoApp() {
     mapa.setView([perfil.lat, perfil.lng], 15);
     iniciarCompartilhamento.jaCentralizou = true;
     esconderCarregandoMapa();
-  } else if (mapa) {
+  } else if (mapa && !somenteVisualizacao) {
     mostrarCarregandoMapa();
+  } else if (mapa) {
+    // Sem posição do celular ainda: mapa livre para navegar, sem véu
+    // à espera de um GPS que este aparelho nunca vai pedir.
+    esconderCarregandoMapa();
   }
   atualizarBotaoCompartilhar();
   preencherSalas();
@@ -1600,26 +1730,53 @@ function atualizarBotaoCompartilhar() {
     btn.textContent = compartilhando ? "Pausar" : "Retomar";
     btn.classList.toggle("pausado", !compartilhando);
     btn.classList.toggle("perigo", compartilhando);
+    btn.disabled = somenteVisualizacao;
+    if (somenteVisualizacao) btn.title = "Pausar/retomar só no celular";
   }
-  $("status-localizacao").textContent = compartilhando
-    ? "Compartilhamento ativo."
-    : "Compartilhamento pausado — sua última localização continua visível no mapa.";
+  $("status-localizacao").textContent = somenteVisualizacao
+    ? "💻 Somente visualização — sua localização vem do celular. Pausar/retomar só no celular."
+    : compartilhando
+      ? "Compartilhamento ativo."
+      : "Compartilhamento pausado — sua última localização continua visível no mapa.";
 }
 
 async function alternarCompartilhamento() {
+  // Painel de visualização nunca altera sharing: senão o PC marcaria
+  // o celular como pausado (ou retomado) sem a pessoa perceber.
+  if (somenteVisualizacao) {
+    toast("Pausar/retomar só no celular — aqui é somente visualização.");
+    return;
+  }
   compartilhando = !compartilhando;
   atualizarBotaoCompartilhar();
-  if (usuario) {
-    await updateDoc(doc(db, "users", usuario.uid), { sharing: compartilhando, updatedAt: serverTimestamp() });
+  try {
+    if (usuario) {
+      await updateDoc(doc(db, "users", usuario.uid), { sharing: compartilhando, updatedAt: serverTimestamp() });
+    }
+  } catch (err) {
+    console.error(err);
+    compartilhando = !compartilhando; // volta ao estado anterior
+    atualizarBotaoCompartilhar();
+    mostrarErro("Não foi possível " + (compartilhando ? "pausar" : "retomar") + " o compartilhamento: " + (err?.message || err));
+    return;
   }
   toast(compartilhando ? "Compartilhamento retomado." : "Compartilhamento pausado.");
 }
 
 $("form-lugar").addEventListener("submit", async (e) => {
   e.preventDefault();
-  // Ponto escolhido no mapa tem prioridade; senão, a posição atual.
-  const ponto = pontoEscolhido || posicaoAtual;
-  if (!ponto) { toast("Aguarde sua posição ser obtida para adicionar o lugar."); return; }
+  // Ponto escolhido no mapa tem prioridade; senão, a posição atual
+  // — mas nunca a do computador: em visualização, só tocando no mapa.
+  const ponto = pontoEscolhido || (somenteVisualizacao ? null : posicaoAtual);
+  if (!ponto) {
+    if (somenteVisualizacao) {
+      entrarModoEscolherLugar();
+      toast("Toque no mapa onde fica o lugar — neste aparelho não usamos a posição do computador.");
+    } else {
+      toast("Aguarde sua posição ser obtida para adicionar o lugar.");
+    }
+    return;
+  }
   const nome = $("nome-lugar").value.trim();
   const raio = Math.min(RAIO_LUGAR_MAXIMO, Math.max(RAIO_LUGAR_MINIMO, Number($("raio-lugar").value) || RAIO_LUGAR_PADRAO));
   if (!nome) return;
@@ -1683,6 +1840,18 @@ $("btn-salvar-editar-lugar").addEventListener("click", async () => {
 // Registrados uma só vez no top-level: dentro do if (!user) do
 // onAuthStateChanged seriam recriados a cada logout e duplicariam.
 $("btn-fab-minha-posicao").addEventListener("click", () => {
+  if (somenteVisualizacao) {
+    // Última posição conhecida vinda do celular (snapshot ou perfil).
+    const eu = usuario ? membrosCache.get(usuario.uid) : null;
+    const lat = typeof eu?.lat === "number" ? eu.lat : perfil?.lat;
+    const lng = typeof eu?.lng === "number" ? eu.lng : perfil?.lng;
+    if (mapa && typeof lat === "number" && typeof lng === "number") {
+      mapa.setView([lat, lng], 16);
+    } else {
+      toast("Sem posição do celular ainda. Abra o Family Tracker no celular para compartilhar.");
+    }
+    return;
+  }
   if (posicaoAtual && mapa) {
     mapa.setView([posicaoAtual.lat, posicaoAtual.lng], 16);
   } else {
@@ -1718,6 +1887,7 @@ async function montarDiagnostico() {
     "Mapa (Leaflet) carregado: " + simNao(typeof L !== "undefined"),
     "Service worker suportado: " + simNao("serviceWorker" in navigator),
     "App instalado (standalone): " + simNao(window.matchMedia("(display-mode: standalone)").matches),
+    ...linhasAparelhoDiagnostico(),
     "Compartilhando localização: " + simNao(compartilhando),
     "Última posição enviada: " + (ultimaPosicaoEnviadaEm ? ultimaPosicaoEnviadaEm.toLocaleTimeString("pt-BR") : "nenhuma nesta sessão"),
     "",
