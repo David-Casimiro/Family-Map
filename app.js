@@ -123,6 +123,10 @@ const DISTANCIA_ENDERECO_M = 50; // nova morada só volta a pedir se mudou > 50 
 const RAIO_LUGAR_MINIMO = 50;
 const RAIO_LUGAR_MAXIMO = 2000;
 const RAIO_LUGAR_PADRAO = 150;
+let pararConvites = null; // unsubscribe do listener de invites
+let convitesIniciado = false; // ignora o snapshot inicial (sem toasts)
+let convitesPendentes = []; // convites pending recebidos por mim
+let convitesUid = null; // uid do listener atual (evita duplicar)
 let estadoLugares = {}; // "uid|placeId" -> dentro (true/false)
 try { estadoLugares = JSON.parse(localStorage.getItem("ft-estado-lugares") || "{}"); } catch { estadoLugares = {}; }
 
@@ -161,6 +165,7 @@ function mostrarTela(nome) {
   $("tela-app").classList.toggle("oculto", nome !== "app");
   $("perfil-cabecalho").classList.toggle("oculto", nome !== "app");
   $("btn-menu").classList.toggle("oculto", nome !== "app");
+  $("btn-notificacoes").classList.toggle("oculto", nome !== "app");
   if (nome !== "app") fecharMenu();
 }
 
@@ -193,11 +198,22 @@ function alternarMenu() {
   if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
   else abrirMenu();
 }
+// Sino do cabeçalho: abre o menu já na secção de notificações.
+function abrirNotificacoes() {
+  abrirMenu();
+  const secao = $("secao-notificacoes");
+  if (secao) {
+    setTimeout(() => {
+      secao.scrollIntoView({ behavior: "smooth", block: "start" });
+      secao.focus();
+    }, 260);
+  }
+}
 
 // Item 2: painel inferior (bottom sheet) genérico — substitui prompt()/confirm().
 // Uso: abrirSheet({ titulo, texto, rotulo, valor, placeholder, textoConfirmar, aoConfirmar })
 let sheetAoConfirmar = null;
-function abrirSheet({ titulo, texto = "", rotulo = "", valor = "", placeholder = "", textoConfirmar = "Confirmar", aoConfirmar }) {
+function abrirSheet({ titulo, texto = "", rotulo = "", valor = "", placeholder = "", textoConfirmar = "Confirmar", tipoEntrada = "text", maxLength = 40, aoConfirmar }) {
   $("sheet-titulo").textContent = titulo;
   $("sheet-texto").textContent = texto;
   $("sheet-texto").classList.toggle("oculto", !texto);
@@ -207,6 +223,8 @@ function abrirSheet({ titulo, texto = "", rotulo = "", valor = "", placeholder =
   rot.classList.toggle("oculto", !rotulo);
   entrada.classList.toggle("oculto", !rotulo);
   entrada.value = valor;
+  entrada.type = tipoEntrada;
+  entrada.maxLength = maxLength;
   entrada.placeholder = placeholder || "";
   $("sheet-confirmar").textContent = textoConfirmar;
   sheetAoConfirmar = aoConfirmar || null;
@@ -474,6 +492,214 @@ async function sairDoMapa(nome) {
         mostrarErro("Não foi possível sair do mapa: " + (err?.message || err));
       }
     },
+  });
+}
+
+// --- Convites para o mapa + notificações ---
+// O convite é um documento em invites/: quem convida cria, quem recebe
+// vê no sino/menu e aceita (entra no mapa) ou recusa. O convidado é
+// encontrado pelo email gravado no perfil (users.email), por isso ele
+// precisa já ter conta e ter feito login depois desta atualização.
+function normalizarEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+function emailValido(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+async function enviarConvite(emailBruto) {
+  const email = normalizarEmail(emailBruto);
+  if (!emailValido(email)) {
+    mostrarErro("Digite um e-mail válido para convidar.");
+    registrarDiagnostico("CONVITE", "Convite não enviado: e-mail inválido.");
+    return;
+  }
+  const mapaCodigo = salaAtual();
+  if (!mapaCodigo || !usuario) {
+    mostrarErro("Abra um mapa antes de convidar alguém.");
+    return;
+  }
+  if (email === normalizarEmail(usuario.email || perfil?.email)) {
+    toast("Você já está neste mapa.");
+    return;
+  }
+  try {
+    const snap = await getDocs(query(collection(db, "users"), where("email", "==", email), limit(1)));
+    if (snap.empty) {
+      mostrarErro("Não encontrei conta com esse e-mail. A pessoa precisa criar conta primeiro no Family Tracker.");
+      registrarDiagnostico("CONVITE", `Convite para o mapa "${mapaCodigo}" não enviado: conta não encontrada pelo e-mail.`);
+      return;
+    }
+    const convidadoDoc = snap.docs[0];
+    const convidado = convidadoDoc.data();
+    if (convidadoDoc.id === usuario.uid) {
+      toast("Você já está neste mapa.");
+      return;
+    }
+    const mapasDoConvidado = codigosNormalizados(
+      convidado.familyCodes?.length ? convidado.familyCodes : [convidado.familyCode]
+    );
+    if (mapasDoConvidado.includes(mapaCodigo)) {
+      toast("Essa pessoa já está neste mapa.");
+      return;
+    }
+    // Campo único (toUid) e filtro no cliente: sem índice composto.
+    const snapConvites = await getDocs(query(collection(db, "invites"), where("toUid", "==", convidadoDoc.id)));
+    const jaPendente = snapConvites.docs.some((d) => {
+      const c = d.data();
+      return c.fromUid === usuario.uid
+        && normalizarSala(c.mapCode) === mapaCodigo
+        && c.status === "pending";
+    });
+    if (jaPendente) {
+      toast("Já há um convite pendente para essa pessoa.");
+      return;
+    }
+    await addDoc(collection(db, "invites"), {
+      fromUid: usuario.uid,
+      fromName: perfil?.name || "Alguém",
+      toUid: convidadoDoc.id,
+      toEmail: email,
+      mapCode: mapaCodigo,
+      status: "pending",
+      createdAt: serverTimestamp(),
+    });
+    registrarDiagnostico("CONVITE", `Convite para o mapa "${mapaCodigo}" enviado.`);
+    toast(`Convite enviado para ${email}.`);
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível enviar o convite: " + (err?.message || err));
+    registrarDiagnostico("ERRO", "Enviar convite falhou: " + (err?.message || err));
+  }
+}
+
+function atualizarBadgeConvites() {
+  const badge = $("badge-notificacoes");
+  const total = convitesPendentes.length;
+  if (badge) {
+    badge.textContent = String(total);
+    badge.classList.toggle("oculto", total === 0);
+  }
+  const btn = $("btn-notificacoes");
+  if (btn) {
+    btn.setAttribute("aria-label", total ? `Notificações (${total} convite${total === 1 ? "" : "s"} pendente${total === 1 ? "" : "s"})` : "Notificações");
+  }
+}
+
+async function responderConvite(convite, aceitar, botoes) {
+  botoes.forEach((b) => { b.disabled = true; });
+  const mapaCodigo = normalizarSala(convite.mapCode);
+  try {
+    if (aceitar) {
+      if (!mapaCodigo) throw new Error("convite sem código de mapa válido");
+      await updateDoc(doc(db, "users", usuario.uid), {
+        familyCodes: arrayUnion(mapaCodigo),
+        currentRoom: mapaCodigo,
+        familyCode: mapaCodigo,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, "invites", convite.id), { status: "accepted" });
+      perfil = {
+        ...perfil,
+        familyCodes: codigosNormalizados([...(perfil.familyCodes || []), mapaCodigo]),
+        currentRoom: mapaCodigo,
+        familyCode: mapaCodigo,
+      };
+      registrarDiagnostico("CONVITE", `Convite aceito: entrou no mapa "${mapaCodigo}".`);
+      preencherSalas();
+      ouvirFamilia();
+      fecharMenu();
+      toast(`Você entrou no mapa ${mapaCodigo}.`);
+    } else {
+      await updateDoc(doc(db, "invites", convite.id), { status: "declined" });
+      registrarDiagnostico("CONVITE", `Convite para o mapa "${mapaCodigo}" recusado.`);
+      toast("Convite recusado.");
+    }
+  } catch (err) {
+    console.error(err);
+    mostrarErro("Não foi possível responder ao convite: " + (err?.message || err));
+    registrarDiagnostico("ERRO", "Responder convite falhou: " + (err?.message || err));
+    botoes.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function renderizarConvites() {
+  atualizarBadgeConvites();
+  const lista = $("lista-convites");
+  if (!lista) return;
+  lista.innerHTML = "";
+  if (!convitesPendentes.length) {
+    lista.innerHTML = '<p class="pequeno">Nenhum convite pendente.</p>';
+    return;
+  }
+  convitesPendentes.forEach((convite) => {
+    const div = document.createElement("div");
+    div.className = "convite-item";
+    const nome = document.createElement("div");
+    nome.className = "nome";
+    nome.textContent = `${convite.fromName || "Alguém"} convidou você para o mapa ${normalizarSala(convite.mapCode)}`;
+    const status = document.createElement("div");
+    status.className = "status";
+    status.textContent = convite.createdAt && typeof convite.createdAt.toMillis === "function"
+      ? tempoAtras(convite.createdAt) : "agora mesmo";
+    const acoes = document.createElement("div");
+    acoes.className = "convite-acoes";
+    const btnAceitar = document.createElement("button");
+    btnAceitar.type = "button";
+    btnAceitar.textContent = "Aceitar";
+    const btnRecusar = document.createElement("button");
+    btnRecusar.type = "button";
+    btnRecusar.className = "secundario";
+    btnRecusar.textContent = "Recusar";
+    const botoes = [btnAceitar, btnRecusar];
+    btnAceitar.addEventListener("click", () => responderConvite(convite, true, botoes));
+    btnRecusar.addEventListener("click", () => responderConvite(convite, false, botoes));
+    acoes.appendChild(btnAceitar);
+    acoes.appendChild(btnRecusar);
+    div.appendChild(nome);
+    div.appendChild(status);
+    div.appendChild(acoes);
+    lista.appendChild(div);
+  });
+}
+
+function pararOuvirConvites() {
+  if (pararConvites) pararConvites();
+  pararConvites = null;
+  convitesUid = null;
+  convitesIniciado = false;
+  convitesPendentes = [];
+  renderizarConvites();
+}
+
+function ouvirConvites() {
+  if (!usuario || !db) return;
+  if (pararConvites && convitesUid === usuario.uid) return; // já a ouvir este usuário
+  if (pararConvites) pararConvites();
+  convitesUid = usuario.uid;
+  convitesIniciado = false;
+  // Campo único (toUid), sem orderBy: não exige índice composto.
+  // Pendentes e ordenação são tratados no cliente.
+  const qConvites = query(collection(db, "invites"), where("toUid", "==", usuario.uid));
+  pararConvites = onSnapshot(qConvites, (snap) => {
+    const adicionados = [];
+    snap.docChanges().forEach((ch) => {
+      if (ch.type === "added") adicionados.push({ id: ch.doc.id, ...ch.doc.data() });
+    });
+    const millis = (c) => (c.createdAt && typeof c.createdAt.toMillis === "function" ? c.createdAt.toMillis() : Date.now());
+    convitesPendentes = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((c) => c.status === "pending")
+      .sort((a, b) => millis(b) - millis(a));
+    renderizarConvites();
+    if (!convitesIniciado) { convitesIniciado = true; return; }
+    adicionados
+      .filter((c) => c.status === "pending" && c.fromUid !== usuario?.uid)
+      .forEach((c) => toast(`Novo convite para o mapa ${normalizarSala(c.mapCode)}.`));
+  }, (err) => {
+    console.error(err);
+    mostrarErro("Não foi possível carregar as notificações: " + err.message);
+    registrarDiagnostico("ERRO", "Carregar convites falhou: " + (err?.message || err));
   });
 }
 
@@ -1065,6 +1291,7 @@ if (auth) {
   $("btn-sair").addEventListener("click", async () => {
     fecharMenu();
     pararCompartilhamento();
+    pararOuvirConvites();
     await signOut(auth);
   });
 
@@ -1097,6 +1324,20 @@ if (auth) {
         if (!normalizarSala(valor)) { toast("Digite o código do mapa."); return; }
         await adicionarSala(valor);
       },
+    });
+  });
+  $("btn-notificacoes").addEventListener("click", abrirNotificacoes);
+  $("btn-convidar-mapa").addEventListener("click", () => {
+    fecharMenu();
+    abrirSheet({
+      titulo: "Convidar para o mapa",
+      texto: `A pessoa recebe um convite nas notificações para entrar no mapa "${salaAtual()}". Ela precisa já ter conta no Family Tracker.`,
+      rotulo: "E-mail da pessoa",
+      placeholder: "Ex.: pessoa@email.com",
+      textoConfirmar: "Enviar convite",
+      tipoEntrada: "email",
+      maxLength: 120,
+      aoConfirmar: async (valor) => { await enviarConvite(valor); },
     });
   });
   // Bottom sheet: overlay e botões.
@@ -1146,8 +1387,12 @@ if (auth) {
     const btn = $("btn-salvar-config");
     btn.disabled = true; btn.textContent = "Salvando...";
     try {
-      await updateDoc(doc(db, "users", usuario.uid), { name: nome, photoURL, updatedAt: serverTimestamp() });
-      perfil = { ...perfil, name: nome, photoURL };
+      const emailAtual = normalizarEmail(usuario.email);
+      await updateDoc(doc(db, "users", usuario.uid), {
+        name: nome, photoURL, updatedAt: serverTimestamp(),
+        ...(emailAtual ? { email: emailAtual } : {}),
+      });
+      perfil = { ...perfil, name: nome, photoURL, ...(emailAtual ? { email: emailAtual } : {}) };
       atualizarPerfilCabecalho();
       $("card-configuracoes").classList.add("oculto");
       toast("Configurações salvas.");
@@ -1186,12 +1431,14 @@ if (auth) {
     // Todas normalizadas: "Casimiros" guardado antes vira "casimiros".
     const salas = codigosNormalizados([...(perfil?.familyCodes || []), perfil?.familyCode, perfil?.currentRoom, codigo]);
     try {
+      const emailAtual = normalizarEmail(usuario.email);
       await setDoc(doc(db, "users", usuario.uid), {
         name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL,
+        ...(emailAtual ? { email: emailAtual } : {}),
         sharing: true, consentAt: serverTimestamp(), updatedAt: serverTimestamp(),
       }, { merge: true });
       compartilhando = true;
-      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL, sharing: true };
+      perfil = { ...(perfil || {}), name: nome, familyCode: codigo, familyCodes: salas, currentRoom: codigo, photoURL, sharing: true, ...(emailAtual ? { email: emailAtual } : {}) };
       await entrarNoApp();
     } catch (err) {
       console.error(err);
@@ -1205,6 +1452,7 @@ if (auth) {
     usuario = user;
     if (!user) {
       pararCompartilhamento();
+      pararOuvirConvites();
       perfil = null;
       // Painel de diagnóstico: pré-checagem do ambiente, como o script fazia
 // antes de provisionar — suporte, permissão, conexão e último envio.
@@ -1290,26 +1538,32 @@ mostrarTela("auth");
         JSON.stringify(salasBrutas) !== JSON.stringify(salasNormalizadas) ||
         perfil.familyCode !== atualNormalizado ||
         perfil.currentRoom !== atualNormalizado;
-      if (mudouCodigo) {
+      // Email no perfil: é como um convite encontra a pessoa.
+      // Gravado a partir da conta (Auth), nunca digitado por outra pessoa.
+      const emailAtual = normalizarEmail(user.email);
+      const mudouEmail = !!emailAtual && perfil.email !== emailAtual;
+      if (mudouCodigo || mudouEmail) {
         try {
           await updateDoc(doc(db, "users", user.uid), {
             familyCode: atualNormalizado, familyCodes: salasNormalizadas,
             currentRoom: atualNormalizado, updatedAt: serverTimestamp(),
+            ...(emailAtual ? { email: emailAtual } : {}),
           });
-          registrarDiagnostico("MAPA", `Código do mapa normalizado para "${atualNormalizado}".`);
+          if (mudouCodigo) registrarDiagnostico("MAPA", `Código do mapa normalizado para "${atualNormalizado}".`);
+          if (mudouEmail) registrarDiagnostico("CONVITE", "E-mail do perfil gravado para receber convites.");
         } catch (err) {
           console.error(err);
-          mostrarErro("Não foi possível atualizar o código do seu mapa: " + (err?.message || err));
-          registrarDiagnostico("ERRO", "Migração do código do mapa falhou: " + (err?.message || err));
+          mostrarErro("Não foi possível atualizar seu perfil: " + (err?.message || err));
+          registrarDiagnostico("ERRO", "Migração do perfil (código/e-mail) falhou: " + (err?.message || err));
         }
-        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado };
+        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado, ...(emailAtual ? { email: emailAtual } : {}) };
         // Lugares antigos (ex.: familyCode "Casimiros") tentam migrar
         // depois do usuário; se as regras negarem, fica no diagnóstico.
         for (const antigo of codigosAntigos) {
           await migrarLugaresMapaAntigo(antigo, normalizarSala(antigo));
         }
       } else {
-        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado };
+        perfil = { ...perfil, familyCode: atualNormalizado, familyCodes: salasNormalizadas, currentRoom: atualNormalizado, ...(emailAtual ? { email: emailAtual } : {}) };
       }
       compartilhando = perfil.sharing !== false;
       await entrarNoApp();
@@ -1336,6 +1590,7 @@ async function entrarNoApp() {
   atualizarBotaoCompartilhar();
   preencherSalas();
   ouvirFamilia();
+  ouvirConvites();
   iniciarCompartilhamento();
 }
 
