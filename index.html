@@ -22,6 +22,7 @@
         <img id="foto-cabecalho" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
         <span id="nome-cabecalho"></span>
       </div>
+      <button id="btn-notificacoes" class="secundario oculto" type="button" aria-label="Notificações">🔔<span id="badge-notificacoes" class="badge-notificacoes oculto">0</span></button>
       <button id="btn-menu" class="secundario oculto" type="button" aria-label="Abrir menu" aria-expanded="false">☰</button>
     </div>
   </header>
@@ -161,6 +162,12 @@
       <div id="lista-mapas"></div>
       <button id="btn-novo-mapa" type="button" class="secundario">Novo mapa</button>
       <button id="btn-entrar-mapa" type="button" class="secundario">Entrar num mapa</button>
+      <button id="btn-convidar-mapa" type="button" class="secundario">Convidar para este mapa</button>
+      <section id="secao-notificacoes" aria-label="Notificações" tabindex="-1">
+        <h3>Notificações</h3>
+        <p class="pequeno">Convites recebidos</p>
+        <div id="lista-convites"><p class="pequeno">Nenhum convite pendente.</p></div>
+      </section>
       <button id="btn-editar-perfil" type="button" class="secundario">Editar perfil</button>
       <button id="btn-diagnostico" type="button" class="secundario">Diagnóstico</button>
     </nav>
@@ -175,7 +182,7 @@
     <h2 id="sheet-titulo"></h2>
     <p id="sheet-texto" class="pequeno"></p>
     <label id="sheet-rotulo" for="sheet-entrada"></label>
-    <input id="sheet-entrada" type="text" maxlength="40" />
+    <input id="sheet-entrada" type="text" maxlength="120" />
     <div class="sheet-botoes">
       <button id="sheet-cancelar" type="button" class="secundario">Cancelar</button>
       <button id="sheet-confirmar" type="button">Confirmar</button>
