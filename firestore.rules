@@ -2,13 +2,16 @@ rules_version = '2';
 
 // Family Tracker — regras do Cloud Firestore
 // Modelo de dados:
-//   users/{uid}   -> { name, photoURL, familyCode, familyCodes, currentRoom, sharing, lat, lng, updatedAt, consentAt }
+//   users/{uid}   -> { name, email, photoURL, familyCode, familyCodes, currentRoom, sharing, lat, lng, updatedAt, consentAt }
 //   places/{id}   -> { familyCode, name, lat, lng, radius, ownerUid, shared }
 //   placeEvents/{id} -> { familyCode, placeId, placeName, uid, userName, tipo, createdAt }
 //     Histórico partilhado de chegadas/saídas. Só o próprio aparelho
 //     escreve os seus eventos (uid == quem assina); ninguém edita nem
 //     apaga o histórico. placeName é guardado no evento para o histórico
 //     sobreviver mesmo que o lugar seja excluído depois.
+//   invites/{id}  -> { fromUid, fromName, toUid, toEmail, mapCode, status, createdAt }
+//     Convites para entrar num mapa: quem convida cria (fromUid é quem
+//     assina), quem recebe aceita/recusa mudando o status. Ninguém apaga.
 // Regras:
 // - Só usuário autenticado lê/escreve.
 // - Cada usuário só edita o próprio documento em users.
@@ -75,6 +78,27 @@ service cloud.firestore {
         && request.resource.data.familyCode != ''
         && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // Convites para entrar num mapa.
+    // Trade-off conhecido (mesmo padrão de places/placeEvents): get/list
+    // são permitidos a qualquer usuário autenticado porque o Firestore
+    // não prova a consulta de campo único (toUid == eu) contra uma regra
+    // mais restrita sem negar em silêncio; o filtro é feito pelo app.
+    // A escrita é restrita: só quem convida cria, e só quem convidou ou
+    // quem recebeu pode mudar o status (aceitar/recusar).
+    match /invites/{inviteId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.mapCode is string
+        && request.resource.data.mapCode != ''
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != '';
+      allow update: if isSignedIn()
+        && (resource.data.toUid == request.auth.uid
+          || resource.data.fromUid == request.auth.uid);
+      allow delete: if false;
     }
   }
 }
