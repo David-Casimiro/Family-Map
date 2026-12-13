@@ -357,5 +357,6 @@ body.somente-visualizacao .leaflet-bottom { bottom: 4.5rem; }
 #tela-redefinir-senha input,
 #tela-redefinir-senha button { min-height: 44px; }
 #tela-redefinir-senha button { width: 100%; }
+#btn-ja-recebi-link { min-height: 44px; }
 .erro-redefinir { color: var(--vermelho); font-weight: 600; }
 #redefinir-sucesso p { font-weight: 600; }

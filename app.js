@@ -219,7 +219,10 @@ const RAIO_LUGAR_PADRAO = 150;
 // e-mail/antivírus que abra o link antes não queima o código — era
 // isso que fazia o link padrão chegar "expired or already used".
 // O código fica só em memória: sai da barra de endereço na hora e
-// nunca vai para log, diagnóstico ou localStorage.
+// nunca vai para log, diagnóstico ou localStorage. Se o Console não
+// deixar personalizar o URL de ação do e-mail, a pessoa copia o
+// endereço do link sem clicar e cola aqui ("Já recebi o link por
+// e-mail") — o fluxo a partir daí é exatamente o mesmo.
 const TAMANHO_MINIMO_SENHA = 6;
 function lerAcaoAuthDaUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -1526,9 +1529,10 @@ function traduzirErroAuth(err, padrao) {
 }
 
 // --- Página própria de redefinir senha ---
-function mostrarEstadoRedefinir({ descricao = "", erro = "", formulario = false, sucesso = false, voltar = false }) {
+function mostrarEstadoRedefinir({ descricao = "", erro = "", colarLink = false, formulario = false, sucesso = false, voltar = false }) {
   $("redefinir-descricao").textContent = descricao;
   $("erro-redefinir").textContent = erro;
+  $("form-colar-link").classList.toggle("oculto", !colarLink);
   $("form-redefinir-senha").classList.toggle("oculto", !formulario);
   $("redefinir-sucesso").classList.toggle("oculto", !sucesso);
   $("btn-voltar-login-redefinir").classList.toggle("oculto", !voltar);
@@ -1537,42 +1541,60 @@ function sairDoModoAcaoAuth(emailParaPreencher = "") {
   emAcaoAuth = false;
   codigoRedefinicao = null;
   emailRedefinicao = "";
+  $("link-redefinicao").value = "";
   $("nova-senha").value = "";
   $("confirmar-nova-senha").value = "";
   if (emailParaPreencher) $("email").value = emailParaPreencher;
   mostrarTela("auth");
   $(emailParaPreencher ? "senha" : "email").focus();
 }
-async function iniciarAcaoAuth() {
-  if (!acaoAuthInicial) return;
-  mostrarTela("redefinir");
-  if (acaoAuthInicial.mode !== "resetPassword") {
-    // verifyEmail/recoverEmail e outros: não consumir código nenhum aqui.
-    registrarDiagnostico("AUTH", "Link de ação do e-mail não suportado nesta página.");
-    mostrarEstadoRedefinir({
-      descricao: "Esta ação do e-mail não é suportada nesta página. Se você queria trocar a senha, use \u201cEsqueci a senha\u201d na tela de login.",
-      voltar: true,
-    });
-    return;
+// Extrai o oobCode do que a pessoa colou: URL completa de qualquer
+// domínio (página padrão do Firebase ou esta página) ou só o código.
+// Função pura, sem registar o código em lado nenhum.
+const FORMATO_CODIGO_REDEFINICAO = /^[A-Za-z0-9._~+\/-]+={0,2}$/;
+const TAMANHO_MINIMO_CODIGO_REDEFINICAO = 20;
+function extrairCodigoRedefinicao(textoColado) {
+  const texto = String(textoColado || "").trim().replace(/^["'<]+|["'>]+$/g, "");
+  if (!texto) return { erro: "Cole o link recebido por e-mail para continuar." };
+  const parametro = (nome) => {
+    const m = texto.match(new RegExp("[?&]" + nome + "=([^&\\s]+)"));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+  };
+  const mode = parametro("mode");
+  if (mode && mode !== "resetPassword") {
+    return { erro: "Este link não é de redefinir senha. Cole o link do e-mail de redefinição de senha." };
   }
+  const codigo = parametro("oobCode") || (/\s/.test(texto) ? "" : texto);
+  if (!codigo || codigo.length < TAMANHO_MINIMO_CODIGO_REDEFINICAO || !FORMATO_CODIGO_REDEFINICAO.test(codigo)) {
+    return { erro: "Não reconheci esse link. Copie o endereço completo do link no e-mail, sem clicar nele, e cole aqui." };
+  }
+  return { codigo };
+}
+
+// Verifica o código em memória e mostra o formulário da nova senha.
+// Só valida e descobre o e-mail — NÃO consome o código. Quem consome
+// é confirmPasswordReset, no clique de salvar. Se o código já tiver
+// sido consumido/expirado, o erro continua claro e dá para colar um
+// link mais recente ou voltar ao login e pedir outro.
+async function verificarCodigoRedefinicao() {
   if (!codigoRedefinicao) {
     mostrarEstadoRedefinir({
-      erro: "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+      erro: "Este link já expirou ou já foi usado. Peça um novo em “Esqueci a senha”.",
+      colarLink: true,
       voltar: true,
     });
     return;
   }
   if (!auth) {
     mostrarEstadoRedefinir({
-      erro: "Não foi possível verificar o link agora. Recarregue a página ou peça um novo link em \u201cEsqueci a senha\u201d.",
+      erro: "Não foi possível verificar o link agora. Recarregue a página ou peça um novo link em “Esqueci a senha”.",
       voltar: true,
     });
     return;
   }
   mostrarEstadoRedefinir({ descricao: "Verificando o link…" });
   try {
-    // Só valida e descobre o e-mail — NÃO consome o código. Quem
-    // consome é confirmPasswordReset, no clique de salvar.
     emailRedefinicao = await verifyPasswordResetCode(auth, codigoRedefinicao);
     mostrarEstadoRedefinir({
       descricao: `Nova senha para ${emailRedefinicao}`,
@@ -1582,13 +1604,71 @@ async function iniciarAcaoAuth() {
     $("nova-senha").focus();
   } catch (err) {
     console.error(err);
+    codigoRedefinicao = null;
     mostrarEstadoRedefinir({
-      erro: traduzirErroAuth(err, "Não foi possível verificar este link. Peça um novo em \u201cEsqueci a senha\u201d."),
+      erro: traduzirErroAuth(err, "Não foi possível verificar este link. Peça um novo em “Esqueci a senha”."),
+      colarLink: true,
       voltar: true,
     });
   }
 }
 
+async function iniciarAcaoAuth() {
+  if (!acaoAuthInicial) return;
+  mostrarTela("redefinir");
+  if (acaoAuthInicial.mode !== "resetPassword") {
+    // verifyEmail/recoverEmail e outros: não consumir código nenhum aqui.
+    registrarDiagnostico("AUTH", "Link de ação do e-mail não suportado nesta página.");
+    mostrarEstadoRedefinir({
+      descricao: "Esta ação do e-mail não é suportada nesta página. Se você queria trocar a senha, use “Esqueci a senha” na tela de login.",
+      colarLink: true,
+      voltar: true,
+    });
+    return;
+  }
+  await verificarCodigoRedefinicao();
+}
+
+// Alternativa sem depender do URL de ação do Console: a pessoa copia
+// o endereço do link no e-mail SEM clicar (clicar abre a página padrão
+// do Firebase, onde o scanner já pode ter queimado o código) e cola
+// aqui. A partir da extração, o fluxo é o mesmo do link aberto.
+function abrirColarLinkRedefinicao() {
+  emAcaoAuth = true;
+  codigoRedefinicao = null;
+  emailRedefinicao = "";
+  $("link-redefinicao").value = "";
+  $("nova-senha").value = "";
+  $("confirmar-nova-senha").value = "";
+  mostrarTela("redefinir");
+  mostrarEstadoRedefinir({
+    descricao: "Cole o link do e-mail para continuar.",
+    colarLink: true,
+    voltar: true,
+  });
+  $("link-redefinicao").focus();
+}
+
+$("btn-ja-recebi-link").addEventListener("click", () => abrirColarLinkRedefinicao());
+$("form-colar-link").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const campo = $("link-redefinicao");
+  const resultado = extrairCodigoRedefinicao(campo.value);
+  campo.value = ""; // o código não fica visível no campo (foto/partilha)
+  if (resultado.erro) {
+    mostrarEstadoRedefinir({ descricao: "Cole o link do e-mail para continuar.", erro: resultado.erro, colarLink: true, voltar: true });
+    campo.focus();
+    return;
+  }
+  codigoRedefinicao = resultado.codigo;
+  const btn = $("btn-continuar-link");
+  btn.disabled = true; btn.textContent = "Verificando…";
+  try {
+    await verificarCodigoRedefinicao();
+  } finally {
+    btn.disabled = false; btn.textContent = "Continuar";
+  }
+});
 $("btn-voltar-login-redefinir").addEventListener("click", () => sairDoModoAcaoAuth());
 $("btn-entrar-apos-redefinir").addEventListener("click", () => sairDoModoAcaoAuth(emailRedefinicao));
 
@@ -1646,6 +1726,7 @@ if (auth) {
     if (!codigoRedefinicao) {
       mostrarEstadoRedefinir({
         erro: "Este link já expirou ou já foi usado. Peça um novo em \u201cEsqueci a senha\u201d.",
+        colarLink: true,
         voltar: true,
       });
       return;
@@ -1663,9 +1744,11 @@ if (auth) {
     } catch (err) {
       console.error(err);
       const linkMorto = err?.code === "auth/expired-action-code" || err?.code === "auth/invalid-action-code";
+      if (linkMorto) codigoRedefinicao = null;
       mostrarEstadoRedefinir({
         descricao: linkMorto ? "" : `Nova senha para ${emailRedefinicao}`,
         erro: traduzirErroAuth(err, "Não foi possível salvar a nova senha. Tente de novo."),
+        colarLink: linkMorto,
         formulario: !linkMorto,
         voltar: true,
       });
