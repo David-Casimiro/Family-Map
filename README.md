@@ -15,6 +15,7 @@ Um PWA mobile-first, sem backend próprio: login por e-mail/senha, código da fa
 - **Consentimento explícito** antes de compartilhar, e botão bem visível para **pausar/retomar** — pausado, fica visível só a última localização registrada.
 - **Lugares frequentes** (casa, trabalho…) com cadastro, edição, exclusão e aviso de chegada/saída, com histórico.
 - **Perfil** com nome e foto.
+- **Computador é só visualização:** ao abrir no notebook/PC (Windows, Mac, Linux) ou tablet, o app vira painel — vê o mapa, os membros, lugares, histórico e convites, mas não pede GPS nem grava a posição desse aparelho. A localização de cada pessoa consta **somente pelo celular**, para o PC e o celular não disputarem a mesma posição. Pausar/retomar também só no celular; no computador o botão fica desabilitado com o aviso.
 - **Diagnóstico visível** (menu → Diagnóstico): estado da conexão no cabeçalho, pré-checagem de GPS/permissão/service worker e registro de eventos copiável. Erro sempre mostra o próximo passo — nunca falha silenciosa.
 - Mensagens claras em português quando a localização é negada ou algo não está configurado.
 
@@ -24,6 +25,7 @@ Um PWA mobile-first, sem backend próprio: login por e-mail/senha, código da fa
 2. Crie a conta com e-mail e senha e aceite o consentimento.
 3. Entre com o código da família (ou crie um) e permita a localização no navegador.
 4. Veja todo mundo no mapa; pause o compartilhamento quando quiser.
+5. No computador, abra a mesma conta para acompanhar como painel de visualização — sua posição continua vindo só do celular.
 
 Para rodar a sua própria cópia: é um site estático (`index.html`, `app.js`, `styles.css`, `sw.js`) publicado no GitHub Pages. Você precisa de um projeto Firebase seu (Authentication e-mail/senha + Cloud Firestore) e das regras de `firestore.rules` — só quem é da mesma família vê os dados. A configuração do Firebase fica no código do app; use a do seu projeto, nunca a de outra pessoa.
 
@@ -42,4 +44,5 @@ HTML · CSS · JavaScript (sem framework) · Leaflet + OpenStreetMap · Firebase
 - Roda no **plano gratuito (Spark) do Firebase**: tem cotas de leitura/escrita e não é pensado para escala grande.
 - Foto de perfil é pequena de propósito (256px no Firestore) — não é um álbum.
 - A localização depende do navegador aberto/permitido no aparelho; não é rastreamento em segundo plano como um app nativo.
+- A deteção celular × computador usa o navegador (user agent, toque, tela). Se o celular estiver em **modo desktop**, ele cai em somente-visualização e deixa de compartilhar até voltar ao modo normal.
 - Use só com consentimento claro de todos os participantes.
