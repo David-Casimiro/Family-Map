@@ -15,6 +15,13 @@ rules_version = '2';
 //     é recusado pelo app, e entrar com código inexistente não cria
 //     sala nova. Sair de um mapa não apaga o registo (código reservado).
 //   invites/{id}  -> { fromUid, fromName, toUid, toEmail, mapCode, status, createdAt }
+//   chats/{codigo}/messages/{id} -> { uid, userName, tipo, texto |
+//     audioDados, audioDuracaoSegundos, audioMime, createdAt }
+//     Chat por sala (uma por mapa), histórico guardado por mês e
+//     nunca apagado automaticamente. Áudio vai comprimido em base64
+//     no documento (plano Spark não tem Storage), até 60 segundos.
+//     Só quem pertence ao mapa (codigo em users.familyCodes) lê e
+//     escreve; ninguém edita nem apaga mensagens.
 //     Convites para entrar num mapa: quem convida cria (fromUid é quem
 //     assina), quem recebe aceita/recusa mudando o status. Ninguém apaga.
 // Regras:
@@ -42,6 +49,17 @@ service cloud.firestore {
 
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Pertence ao mapa? O código tem de estar na lista de salas do
+    // utilizador. Usado pelo chat: a consulta é à subcoleção do mapa
+    // (chats/{codigo}/messages), e o codigo vem do caminho — o
+    // Firestore consegue provar a regra para a consulta inteira,
+    // ao contrário de um where sobre documentos de outras pessoas.
+    function belongsToMap(codigo) {
+      return isSignedIn()
+        && codigo != null && codigo != ''
+        && codigo in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.familyCodes;
     }
 
     function sameFamily(familyCode) {
@@ -91,6 +109,27 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.code == codigo;
+      allow update, delete: if false;
+    }
+
+    // Chat por sala: só membros do mapa leem e escrevem.
+    match /chats/{codigo}/messages/{mensagemId} {
+      allow get, list: if belongsToMap(codigo);
+      allow create: if belongsToMap(codigo)
+        && request.resource.data.uid == request.auth.uid
+        && (
+          (request.resource.data.tipo == 'texto'
+            && request.resource.data.texto is string
+            && request.resource.data.texto.size() > 0
+            && request.resource.data.texto.size() <= 2000)
+          || (request.resource.data.tipo == 'audio'
+            && request.resource.data.audioDados is string
+            && request.resource.data.audioDados.size() > 0
+            && request.resource.data.audioDados.size() <= 900000
+            && request.resource.data.audioDuracaoSegundos is number
+            && request.resource.data.audioDuracaoSegundos > 0
+            && request.resource.data.audioDuracaoSegundos <= 60)
+        );
       allow update, delete: if false;
     }
 
