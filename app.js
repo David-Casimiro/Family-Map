@@ -9,7 +9,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  collection, query, where, orderBy, limit, onSnapshot, addDoc, serverTimestamp, arrayUnion, runTransaction,
+  collection, query, where, orderBy, limit, startAfter, onSnapshot, addDoc, serverTimestamp, arrayUnion, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 // Foto de perfil: salva como imagem pequena (base64) no Firestore,
 // no campo photoURL do usuário — sem usar o Storage (que exige Blaze pago).
@@ -244,6 +244,16 @@ let pararConvites = null; // unsubscribe do listener de invites
 let convitesIniciado = false; // ignora o snapshot inicial (sem toasts)
 let convitesPendentes = []; // convites pending recebidos por mim
 let convitesUid = null; // uid do listener atual (evita duplicar)
+let pararChat = null; // unsubscribe do listener de chats/{codigo}/messages
+let chatCodigo = null; // mapa do listener de chat atual (troca com o mapa)
+let chatUid = null;
+let chatAberto = false;
+let chatMensagens = new Map(); // id -> mensagem (recentes + meses carregados)
+let chatDocMaisAntigo = null; // cursor para "Carregar mês anterior"
+let chatHistoricoEsgotado = false;
+let chatCarregandoAnterior = false;
+let audioAtual = null; // { id, el, botao, barra } — só um áudio toca de cada vez
+let gravacao = null; // { recorder, stream, pedacos, inicio, timer, intencao, blob, duracaoSegundos, mime }
 let estadoLugares = {}; // "uid|placeId" -> dentro (true/false)
 try { estadoLugares = JSON.parse(localStorage.getItem("ft-estado-lugares") || "{}"); } catch { estadoLugares = {}; }
 
@@ -288,7 +298,8 @@ function mostrarTela(nome) {
   $("perfil-cabecalho").classList.toggle("oculto", nome !== "app");
   $("btn-menu").classList.toggle("oculto", nome !== "app");
   $("btn-notificacoes").classList.toggle("oculto", nome !== "app");
-  if (nome !== "app") fecharMenu();
+  $("btn-chat").classList.toggle("oculto", nome !== "app");
+  if (nome !== "app") { fecharMenu(); fecharChat(); }
 }
 
 // Foto e nome do usuário no cabeçalho e no topo do menu lateral.
@@ -956,9 +967,585 @@ function ouvirConvites() {
   });
 }
 
+// --- Chat por sala (mapa): texto e áudio, histórico por mês ---
+// Mensagens em chats/{codigo}/messages: uma sala de chat por mapa,
+// separada das outras. O histórico fica guardado por mês no Firestore
+// (separadores na lista + "Carregar mês anterior"); nada é apagado
+// automaticamente. Áudio vai comprimido em base64 no próprio
+// documento, porque o plano gratuito (Spark) não tem Storage — por
+// isso duração e tamanho têm limite. No PC em somente-visualização o
+// chat funciona igual: a restrição do computador é só a localização.
+const CHAT_LIMITE_LOTE = 100; // mensagens por lote (recentes e cada mês anterior)
+const CHAT_TEXTO_MAX_CARACTERES = 2000;
+const AUDIO_DURACAO_MAXIMA_SEGUNDOS = 60;
+const AUDIO_BITRATE_VOZ_BPS = 24000; // voz legível ocupando pouco
+// 650 KiB de áudio viram ~867 mil caracteres em base64: cabe com folga
+// no limite de 1 MiB do documento do Firestore, já com os outros campos.
+const AUDIO_TAMANHO_MAXIMO_BYTES = 650 * 1024;
+const CHAT_FUSO_HORARIO = "America/Sao_Paulo";
+const MIMES_AUDIO_PREFERIDOS = [
+  "audio/webm;codecs=opus", "audio/webm", "audio/mp4",
+  "audio/ogg;codecs=opus", "audio/aac",
+];
+
+function referenciaMensagensChat(codigo) {
+  return collection(db, "chats", codigo, "messages");
+}
+function millisMensagem(msg) {
+  if (msg.createdAt && typeof msg.createdAt.toMillis === "function") return msg.createdAt.toMillis();
+  return msg._estimadoEm || Date.now(); // serverTimestamp ainda pendente
+}
+function mostrarErroChat(msg) {
+  const el = $("chat-erro");
+  if (el) { el.textContent = msg; el.classList.remove("oculto"); }
+  registrarDiagnostico("ERRO", msg);
+}
+function limparErroChat() {
+  const el = $("chat-erro");
+  if (el) { el.textContent = ""; el.classList.add("oculto"); }
+}
+function erroChatLegivel(err, contexto) {
+  if (err?.code === "permission-denied" || err?.code === "firestore/permission-denied") {
+    return "Chat ainda sem permissão no servidor. As regras do chat precisam ser publicadas no Firebase; o resto do app continua funcionando.";
+  }
+  return contexto + ": " + (err?.message || err);
+}
+
+// Não lidas: último instante lido guardado por utilizador + mapa.
+function chaveChatLido(codigo) {
+  return `ft-chat-lido-${usuario?.uid || ""}-${codigo}`;
+}
+function ultimoInstanteLidoChat(codigo) {
+  try { return Number(localStorage.getItem(chaveChatLido(codigo))) || 0; }
+  catch { return 0; }
+}
+function marcarChatComoLido() {
+  if (!chatCodigo || !usuario) return;
+  let maior = ultimoInstanteLidoChat(chatCodigo);
+  for (const msg of chatMensagens.values()) maior = Math.max(maior, millisMensagem(msg));
+  try { localStorage.setItem(chaveChatLido(chatCodigo), String(maior)); } catch { /* sem localStorage: badge volta no próximo login */ }
+  atualizarBadgeChat();
+}
+function atualizarBadgeChat() {
+  const badge = $("badge-chat");
+  if (!badge) return;
+  let naoLidas = 0;
+  if (chatCodigo && usuario && !chatAberto) {
+    const lidoAte = ultimoInstanteLidoChat(chatCodigo);
+    for (const msg of chatMensagens.values()) {
+      if (msg.uid !== usuario.uid && millisMensagem(msg) > lidoAte) naoLidas++;
+    }
+  }
+  badge.textContent = naoLidas > 99 ? "99+" : String(naoLidas);
+  badge.classList.toggle("oculto", naoLidas === 0);
+  const btn = $("btn-chat");
+  if (btn) {
+    btn.setAttribute("aria-label", naoLidas
+      ? `Chat do mapa (${naoLidas} mensagem${naoLidas === 1 ? "" : "ns"} não lida${naoLidas === 1 ? "" : "s"})`
+      : "Chat do mapa");
+  }
+}
+
+function pararOuvirChat() {
+  if (pararChat) pararChat();
+  pararChat = null;
+  chatCodigo = null;
+  chatUid = null;
+  chatMensagens = new Map();
+  chatDocMaisAntigo = null;
+  chatHistoricoEsgotado = false;
+  atualizarBadgeChat();
+}
+function ouvirChat() {
+  if (!usuario || !db) return;
+  const codigo = salaAtual();
+  if (!codigo) return;
+  if (pararChat && chatCodigo === codigo && chatUid === usuario.uid) return; // já a ouvir esta sala
+  pararOuvirChat();
+  chatCodigo = codigo;
+  chatUid = usuario.uid;
+  $("chat-titulo").textContent = `Chat — ${codigo}`;
+  limparErroChat();
+  // orderBy + limit numa subcoleção: índice de campo único, sem índice composto.
+  const qChat = query(
+    referenciaMensagensChat(codigo),
+    orderBy("createdAt", "desc"),
+    limit(CHAT_LIMITE_LOTE)
+  );
+  pararChat = onSnapshot(qChat, (snap) => {
+    if (chatCodigo !== codigo) return; // snapshot de uma sala já trocada
+    snap.docs.forEach((d) => {
+      const anterior = chatMensagens.get(d.id);
+      chatMensagens.set(d.id, {
+        id: d.id, ...d.data(), _doc: d,
+        _estimadoEm: anterior?._estimadoEm || Date.now(),
+      });
+    });
+    atualizarCursorChat();
+    if (snap.size < CHAT_LIMITE_LOTE && chatMensagens.size <= snap.size) {
+      chatHistoricoEsgotado = true; // nem o primeiro lote encheu: não há mês anterior
+    }
+    if (chatAberto) {
+      renderizarChat({ irParaFundoSeEstavaNoFundo: true });
+      marcarChatComoLido();
+    } else {
+      atualizarBadgeChat();
+      atualizarBotaoMesAnteriorChat();
+    }
+  }, (err) => {
+    console.error(err);
+    if (chatCodigo !== codigo) return;
+    mostrarErroChat(erroChatLegivel(err, "Não foi possível carregar o chat"));
+  });
+}
+function atualizarCursorChat() {
+  let maisAntiga = null;
+  for (const msg of chatMensagens.values()) {
+    if (!maisAntiga || millisMensagem(msg) < millisMensagem(maisAntiga)) maisAntiga = msg;
+  }
+  chatDocMaisAntigo = maisAntiga?._doc || null;
+}
+function atualizarBotaoMesAnteriorChat() {
+  const btn = $("btn-chat-anterior");
+  if (btn) btn.classList.toggle("oculto", chatHistoricoEsgotado || !chatDocMaisAntigo);
+}
+async function carregarMesAnteriorChat() {
+  if (!chatCodigo || !chatDocMaisAntigo || chatCarregandoAnterior || chatHistoricoEsgotado) return;
+  const codigo = chatCodigo;
+  chatCarregandoAnterior = true;
+  const btn = $("btn-chat-anterior");
+  btn.disabled = true;
+  btn.textContent = "Carregando…";
+  try {
+    const snap = await getDocs(query(
+      referenciaMensagensChat(codigo),
+      orderBy("createdAt", "desc"),
+      startAfter(chatDocMaisAntigo),
+      limit(CHAT_LIMITE_LOTE)
+    ));
+    if (chatCodigo !== codigo) return; // trocou de mapa a meio
+    snap.docs.forEach((d) => {
+      if (!chatMensagens.has(d.id)) {
+        chatMensagens.set(d.id, { id: d.id, ...d.data(), _doc: d, _estimadoEm: Date.now() });
+      }
+    });
+    if (snap.size < CHAT_LIMITE_LOTE) chatHistoricoEsgotado = true;
+    atualizarCursorChat();
+    renderizarChat({ manterPosicaoLeitura: true });
+    registrarDiagnostico("CHAT", `Histórico do chat "${codigo}": +${snap.size} mensagens antigas carregadas.`);
+  } catch (err) {
+    console.error(err);
+    mostrarErroChat(erroChatLegivel(err, "Não foi possível carregar o mês anterior"));
+  } finally {
+    chatCarregandoAnterior = false;
+    btn.disabled = false;
+    btn.textContent = "Carregar mês anterior";
+    atualizarBotaoMesAnteriorChat();
+  }
+}
+
+// Datas no fuso da família, mesmo se o aparelho estiver noutro fuso.
+function partesDataChat(millis) {
+  const partes = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: CHAT_FUSO_HORARIO, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(millis));
+  const valor = (tipo) => partes.find((p) => p.type === tipo)?.value || "";
+  return { ano: valor("year"), mes: valor("month"), dia: valor("day") };
+}
+function rotuloMesChat(millis) {
+  const texto = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: CHAT_FUSO_HORARIO, month: "long", year: "numeric",
+  }).format(new Date(millis));
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+function rotuloDiaChat(millis) {
+  const hoje = partesDataChat(Date.now());
+  const ontem = partesDataChat(Date.now() - 24 * 60 * 60 * 1000);
+  const dia = partesDataChat(millis);
+  const mesmaData = (a, b) => a.ano === b.ano && a.mes === b.mes && a.dia === b.dia;
+  if (mesmaData(dia, hoje)) return "Hoje";
+  if (mesmaData(dia, ontem)) return "Ontem";
+  return `${dia.dia}/${dia.mes}/${dia.ano}`;
+}
+function horaChat(millis) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: CHAT_FUSO_HORARIO, hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(millis));
+}
+function formatarDuracaoAudio(segundos) {
+  const total = Math.max(0, Math.round(Number(segundos) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function renderizarChat({ irParaFundo = false, irParaFundoSeEstavaNoFundo = false, manterPosicaoLeitura = false } = {}) {
+  const lista = $("lista-chat");
+  if (!lista) return;
+  const estavaNoFundo = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+  const alturaAntes = lista.scrollHeight;
+  const topoAntes = lista.scrollTop;
+  lista.innerHTML = "";
+  const ordenadas = [...chatMensagens.values()]
+    .sort((a, b) => millisMensagem(a) - millisMensagem(b) || a.id.localeCompare(b.id));
+  if (!ordenadas.length) {
+    const vazio = document.createElement("p");
+    vazio.className = "chat-vazio";
+    vazio.textContent = "Nenhuma mensagem ainda. Diga oi para a família.";
+    lista.appendChild(vazio);
+  }
+  let mesAtual = "";
+  let diaAtual = "";
+  for (const msg of ordenadas) {
+    const millis = millisMensagem(msg);
+    const partes = partesDataChat(millis);
+    const chaveMes = `${partes.ano}-${partes.mes}`;
+    const chaveDia = `${chaveMes}-${partes.dia}`;
+    if (chaveMes !== mesAtual) {
+      mesAtual = chaveMes;
+      diaAtual = "";
+      const separador = document.createElement("div");
+      separador.className = "chat-separador-mes";
+      separador.textContent = rotuloMesChat(millis);
+      lista.appendChild(separador);
+    }
+    if (chaveDia !== diaAtual) {
+      diaAtual = chaveDia;
+      const separador = document.createElement("div");
+      separador.className = "chat-separador-dia";
+      separador.textContent = rotuloDiaChat(millis);
+      lista.appendChild(separador);
+    }
+    lista.appendChild(bolhaChat(msg, millis));
+  }
+  atualizarBotaoMesAnteriorChat();
+  if (manterPosicaoLeitura) {
+    lista.scrollTop = topoAntes + (lista.scrollHeight - alturaAntes);
+  } else if (irParaFundo || (irParaFundoSeEstavaNoFundo && estavaNoFundo)) {
+    lista.scrollTop = lista.scrollHeight;
+  }
+}
+function bolhaChat(msg, millis) {
+  const minha = msg.uid === usuario?.uid;
+  const linha = document.createElement("div");
+  linha.className = "chat-linha" + (minha ? " minha" : " deles");
+  const bolha = document.createElement("div");
+  bolha.className = "chat-bolha";
+  if (!minha) {
+    const nome = document.createElement("div");
+    nome.className = "chat-autor";
+    nome.textContent = msg.userName || "Alguém da família";
+    bolha.appendChild(nome);
+  }
+  if (msg.tipo === "audio" && msg.audioDados) {
+    bolha.appendChild(controleAudioChat(msg));
+  } else {
+    const texto = document.createElement("div");
+    texto.className = "chat-texto";
+    texto.textContent = msg.texto || ""; // textContent: nunca HTML do utilizador
+    bolha.appendChild(texto);
+  }
+  const meta = document.createElement("div");
+  meta.className = "chat-meta";
+  const hoje = partesDataChat(Date.now());
+  const dia = partesDataChat(millis);
+  const ehHoje = dia.ano === hoje.ano && dia.mes === hoje.mes && dia.dia === hoje.dia;
+  meta.textContent = (ehHoje ? "" : `${dia.dia}/${dia.mes} `) + horaChat(millis)
+    + (msg.createdAt ? "" : " · enviando…");
+  bolha.appendChild(meta);
+  linha.appendChild(bolha);
+  return linha;
+}
+function controleAudioChat(msg) {
+  const wrap = document.createElement("div");
+  wrap.className = "chat-audio";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "chat-audio-play";
+  btn.setAttribute("aria-label", "Ouvir áudio");
+  const trilho = document.createElement("div");
+  trilho.className = "chat-audio-trilho";
+  const barra = document.createElement("div");
+  barra.className = "chat-audio-barra";
+  trilho.appendChild(barra);
+  const duracao = document.createElement("span");
+  duracao.className = "chat-audio-duracao";
+  duracao.textContent = formatarDuracaoAudio(msg.audioDuracaoSegundos);
+  const ehAtual = audioAtual && audioAtual.id === msg.id;
+  btn.textContent = ehAtual && !audioAtual.el.paused ? "⏸" : "▶";
+  if (ehAtual) {
+    // A lista é reconstruída a cada mensagem nova; o elemento de áudio
+    // vive fora do DOM, por isso a reprodução não para na reconstrução.
+    audioAtual.botao = btn;
+    audioAtual.barra = barra;
+    atualizarProgressoAudioChat();
+  }
+  btn.addEventListener("click", () => alternarAudioChat(msg, btn, barra));
+  wrap.appendChild(btn);
+  wrap.appendChild(trilho);
+  wrap.appendChild(duracao);
+  return wrap;
+}
+function atualizarProgressoAudioChat() {
+  if (!audioAtual?.barra) return;
+  const { el, barra } = audioAtual;
+  const fracao = el.duration && isFinite(el.duration) ? el.currentTime / el.duration : 0;
+  barra.style.width = `${Math.min(100, Math.max(0, fracao * 100))}%`;
+}
+function pararAudioChat() {
+  if (!audioAtual) return;
+  audioAtual.el.pause();
+  if (audioAtual.botao) audioAtual.botao.textContent = "▶";
+}
+function alternarAudioChat(msg, btn, barra) {
+  if (audioAtual && audioAtual.id === msg.id) {
+    if (audioAtual.el.paused) {
+      audioAtual.el.play().catch((err) => {
+        console.error(err);
+        mostrarErroChat("Não foi possível tocar este áudio neste aparelho.");
+      });
+      btn.textContent = "⏸";
+    } else {
+      pararAudioChat();
+    }
+    return;
+  }
+  pararAudioChat(); // só um áudio de cada vez
+  const el = new Audio(msg.audioDados);
+  audioAtual = { id: msg.id, el, botao: btn, barra };
+  el.addEventListener("timeupdate", atualizarProgressoAudioChat);
+  el.addEventListener("ended", () => {
+    if (audioAtual?.id === msg.id) {
+      if (audioAtual.botao) audioAtual.botao.textContent = "▶";
+      if (audioAtual.barra) audioAtual.barra.style.width = "0%";
+      audioAtual = null;
+    }
+  });
+  el.addEventListener("error", () => {
+    mostrarErroChat("Não foi possível tocar este áudio neste aparelho.");
+    registrarDiagnostico("ERRO", "Reprodução de áudio do chat falhou.");
+  });
+  btn.textContent = "⏸";
+  el.play().catch((err) => {
+    console.error(err);
+    btn.textContent = "▶";
+    mostrarErroChat("Não foi possível tocar este áudio neste aparelho.");
+  });
+}
+
+function abrirChat() {
+  if (!usuario || !salaAtual()) return;
+  ouvirChat();
+  chatAberto = true;
+  $("chat-titulo").textContent = `Chat — ${salaAtual()}`;
+  $("painel-chat").classList.remove("oculto");
+  renderizarChat({ irParaFundo: true });
+  marcarChatComoLido();
+  $("chat-entrada").focus();
+}
+function fecharChat() {
+  if (!chatAberto) return;
+  chatAberto = false;
+  $("painel-chat")?.classList.add("oculto");
+  pararAudioChat();
+  cancelarGravacaoAudio(); // microfone nunca fica aberto ao fechar
+  marcarChatComoLido();
+  if (!$("tela-app").classList.contains("oculto")) $("btn-chat")?.focus();
+}
+
+async function enviarMensagemChat(e) {
+  e.preventDefault();
+  const entrada = $("chat-entrada");
+  const texto = entrada.value.trim();
+  if (!texto || !usuario || !chatCodigo) return;
+  if (texto.length > CHAT_TEXTO_MAX_CARACTERES) {
+    mostrarErroChat(`Mensagem muito longa: o máximo é ${CHAT_TEXTO_MAX_CARACTERES} caracteres.`);
+    return;
+  }
+  const btn = $("btn-enviar-chat");
+  btn.disabled = true;
+  limparErroChat();
+  try {
+    await addDoc(referenciaMensagensChat(chatCodigo), {
+      uid: usuario.uid,
+      userName: perfil?.name || "Alguém da família",
+      tipo: "texto",
+      texto,
+      createdAt: serverTimestamp(),
+    });
+    entrada.value = "";
+    entrada.focus();
+    renderizarChat({ irParaFundo: true });
+  } catch (err) {
+    console.error(err);
+    mostrarErroChat(erroChatLegivel(err, "Não foi possível enviar a mensagem"));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- Gravação de áudio (MediaRecorder, bitrate baixo de voz) ---
+function mimeAudioSuportado() {
+  if (typeof MediaRecorder === "undefined") return null;
+  return MIMES_AUDIO_PREFERIDOS.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+}
+function atualizarInterfaceGravacao() {
+  const caixa = $("chat-gravando");
+  if (!gravacao) {
+    caixa.classList.add("oculto");
+    $("btn-microfone").disabled = false;
+    return;
+  }
+  caixa.classList.remove("oculto");
+  $("btn-microfone").disabled = true;
+  const segundos = gravacao.fase === "pronto"
+    ? gravacao.duracaoSegundos
+    : Math.floor((Date.now() - gravacao.inicio) / 1000);
+  $("chat-cronometro").textContent = formatarDuracaoAudio(segundos);
+  $("chat-gravando-rotulo").firstChild.textContent =
+    gravacao.fase === "pronto" ? "Áudio pronto " : "● Gravando ";
+}
+async function iniciarGravacaoAudio() {
+  if (gravacao) return;
+  limparErroChat();
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    mostrarErroChat("Este navegador não grava áudio. Você ainda pode enviar mensagens de texto.");
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    console.error(err);
+    mostrarErroChat(err?.name === "NotAllowedError"
+      ? "Permissão do microfone negada. Libere o microfone nas configurações do navegador para gravar áudio."
+      : "Não foi possível abrir o microfone neste aparelho.");
+    registrarDiagnostico("ERRO", "Microfone indisponível: " + (err?.name || err));
+    return;
+  }
+  const mime = mimeAudioSuportado();
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, {
+      ...(mime ? { mimeType: mime } : {}),
+      audioBitsPerSecond: AUDIO_BITRATE_VOZ_BPS,
+    });
+  } catch (err) {
+    console.error(err);
+    stream.getTracks().forEach((t) => t.stop());
+    mostrarErroChat("Este navegador não grava áudio. Você ainda pode enviar mensagens de texto.");
+    return;
+  }
+  gravacao = {
+    recorder, stream, pedacos: [], inicio: Date.now(),
+    intencao: "aguardando", fase: "gravando", blob: null,
+    duracaoSegundos: 0, mime: recorder.mimeType || mime || "audio/webm", timer: null,
+  };
+  recorder.addEventListener("dataavailable", (ev) => {
+    if (ev.data && ev.data.size) gravacao.pedacos.push(ev.data);
+  });
+  recorder.addEventListener("stop", aoPararGravacaoAudio);
+  recorder.start();
+  gravacao.timer = setInterval(() => {
+    if (!gravacao || gravacao.fase !== "gravando") return;
+    atualizarInterfaceGravacao();
+    if ((Date.now() - gravacao.inicio) / 1000 >= AUDIO_DURACAO_MAXIMA_SEGUNDOS) {
+      gravacao.intencao = "pronto"; // para sozinho no limite, sem enviar sem a pessoa ver
+      toast(`Limite de ${AUDIO_DURACAO_MAXIMA_SEGUNDOS} segundos atingido. Confira e envie o áudio.`);
+      gravacao.recorder.stop();
+    }
+  }, 250);
+  atualizarInterfaceGravacao();
+}
+function encerrarGravacaoAudio() {
+  if (!gravacao) return;
+  clearInterval(gravacao.timer);
+  gravacao.stream.getTracks().forEach((t) => t.stop());
+  gravacao = null;
+  atualizarInterfaceGravacao();
+}
+function aoPararGravacaoAudio() {
+  if (!gravacao) return;
+  clearInterval(gravacao.timer);
+  gravacao.duracaoSegundos = Math.min(
+    AUDIO_DURACAO_MAXIMA_SEGUNDOS,
+    Math.max(1, Math.round((Date.now() - gravacao.inicio) / 1000))
+  );
+  gravacao.blob = new Blob(gravacao.pedacos, { type: gravacao.mime });
+  gravacao.stream.getTracks().forEach((t) => t.stop());
+  if (gravacao.intencao === "cancelar") {
+    encerrarGravacaoAudio();
+    return;
+  }
+  if (gravacao.intencao === "enviar") {
+    enviarAudioGravado();
+    return;
+  }
+  gravacao.fase = "pronto";
+  atualizarInterfaceGravacao();
+}
+function cancelarGravacaoAudio() {
+  if (!gravacao) return;
+  if (gravacao.fase === "gravando" && gravacao.recorder.state !== "inactive") {
+    gravacao.intencao = "cancelar";
+    gravacao.recorder.stop(); // aoPararGravacaoAudio encerra e descarta
+  } else {
+    encerrarGravacaoAudio();
+  }
+}
+function confirmarEnvioAudio() {
+  if (!gravacao) return;
+  if (gravacao.fase === "gravando" && gravacao.recorder.state !== "inactive") {
+    gravacao.intencao = "enviar";
+    gravacao.recorder.stop(); // aoPararGravacaoAudio envia
+  } else if (gravacao.fase === "pronto") {
+    enviarAudioGravado();
+  }
+}
+function blobParaDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(leitor.result);
+    leitor.onerror = () => reject(leitor.error || new Error("leitura do áudio falhou"));
+    leitor.readAsDataURL(blob);
+  });
+}
+async function enviarAudioGravado() {
+  if (!gravacao?.blob || !usuario || !chatCodigo) { encerrarGravacaoAudio(); return; }
+  const { blob, duracaoSegundos, mime } = gravacao;
+  const codigo = chatCodigo;
+  if (blob.size > AUDIO_TAMANHO_MAXIMO_BYTES) {
+    mostrarErroChat("Áudio grande demais para guardar. Grave uma mensagem mais curta.");
+    registrarDiagnostico("ERRO", `Áudio recusado por tamanho (${blob.size} bytes).`);
+    encerrarGravacaoAudio();
+    return;
+  }
+  const btn = $("btn-enviar-audio");
+  btn.disabled = true;
+  limparErroChat();
+  try {
+    const audioDados = await blobParaDataURL(blob);
+    await addDoc(referenciaMensagensChat(codigo), {
+      uid: usuario.uid,
+      userName: perfil?.name || "Alguém da família",
+      tipo: "audio",
+      audioDados,
+      audioDuracaoSegundos: duracaoSegundos,
+      audioMime: mime,
+      createdAt: serverTimestamp(),
+    });
+    encerrarGravacaoAudio();
+    renderizarChat({ irParaFundo: true });
+  } catch (err) {
+    console.error(err);
+    mostrarErroChat(erroChatLegivel(err, "Não foi possível enviar o áudio"));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // --- Listeners da família ---
 let pararMembros = null, pararLugares = null;
 function ouvirFamilia() {
+  ouvirChat(); // chat é por sala: trocar de mapa troca o listener
   if (pararMembros) pararMembros();
   if (pararLugares) pararLugares();
   if (pararHistorico) pararHistorico();
@@ -1758,8 +2345,10 @@ if (auth) {
   });
   $("btn-sair").addEventListener("click", async () => {
     fecharMenu();
+    fecharChat();
     pararCompartilhamento();
     pararOuvirConvites();
+    pararOuvirChat();
     await signOut(auth);
   });
 
@@ -1795,6 +2384,22 @@ if (auth) {
     });
   });
   $("btn-notificacoes").addEventListener("click", abrirNotificacoes);
+  $("btn-chat").addEventListener("click", abrirChat);
+  $("btn-fechar-chat").addEventListener("click", fecharChat);
+  $("btn-chat-anterior").addEventListener("click", carregarMesAnteriorChat);
+  $("form-chat").addEventListener("submit", enviarMensagemChat);
+  $("chat-entrada").addEventListener("keydown", (e) => {
+    // Enter envia no PC (ponteiro fino); no celular, Enter quebra linha
+    // e quem envia é o botão — Shift+Enter quebra linha em todo lugar.
+    const ponteiroFino = window.matchMedia?.("(pointer: fine)").matches;
+    if (e.key === "Enter" && !e.shiftKey && ponteiroFino) {
+      e.preventDefault();
+      $("form-chat").requestSubmit();
+    }
+  });
+  $("btn-microfone").addEventListener("click", iniciarGravacaoAudio);
+  $("btn-cancelar-audio").addEventListener("click", cancelarGravacaoAudio);
+  $("btn-enviar-audio").addEventListener("click", confirmarEnvioAudio);
   $("btn-convidar-mapa").addEventListener("click", () => {
     fecharMenu();
     abrirSheet({
@@ -1825,6 +2430,7 @@ if (auth) {
   // senão, fecha o menu lateral.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (chatAberto) { fecharChat(); return; }
     if (!$("sheet").classList.contains("oculto")) { fecharSheet(); return; }
     if (!$("card-editar-lugar").classList.contains("oculto")) { fecharEditarLugar(); return; }
     if ($("menu-lateral").classList.contains("aberto")) fecharMenu();
@@ -1931,6 +2537,8 @@ if (auth) {
     if (!user) {
       pararCompartilhamento();
       pararOuvirConvites();
+      pararOuvirChat();
+      fecharChat();
       perfil = null;
       // Painel de diagnóstico: pré-checagem do ambiente, como o script fazia
 // antes de provisionar — suporte, permissão, conexão e último envio.
