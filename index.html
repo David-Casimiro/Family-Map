@@ -23,6 +23,7 @@
         <img id="foto-cabecalho" src="./assets/default-avatar.svg" alt="Foto de perfil" onerror="this.src='./assets/default-avatar.svg'" />
         <span id="nome-cabecalho"></span>
       </div>
+      <button id="btn-chat" class="secundario oculto" type="button" aria-label="Chat do mapa">💬<span id="badge-chat" class="badge-notificacoes oculto">0</span></button>
       <button id="btn-notificacoes" class="secundario oculto" type="button" aria-label="Notificações">🔔<span id="badge-notificacoes" class="badge-notificacoes oculto">0</span></button>
       <button id="btn-menu" class="secundario oculto" type="button" aria-label="Abrir menu" aria-expanded="false">☰</button>
     </div>
@@ -215,6 +216,29 @@
       <button id="sheet-cancelar" type="button" class="secundario">Cancelar</button>
       <button id="sheet-confirmar" type="button">Confirmar</button>
     </div>
+  </div>
+
+
+  <!-- Chat da sala (mapa): texto e áudio, histórico por mês -->
+  <div id="painel-chat" class="painel-chat oculto" role="dialog" aria-modal="true" aria-labelledby="chat-titulo">
+    <div class="chat-cabecalho">
+      <button id="btn-fechar-chat" class="secundario" type="button" aria-label="Fechar chat">✕</button>
+      <h2 id="chat-titulo">Chat</h2>
+    </div>
+    <div id="chat-erro" class="chat-erro oculto" role="alert"></div>
+    <button id="btn-chat-anterior" class="secundario oculto" type="button">Carregar mês anterior</button>
+    <div id="lista-chat" class="lista-chat" aria-live="polite"></div>
+    <div id="chat-gravando" class="chat-gravando oculto">
+      <span id="chat-gravando-rotulo">● Gravando <span id="chat-cronometro">0:00</span></span>
+      <button id="btn-cancelar-audio" class="secundario" type="button">Cancelar</button>
+      <button id="btn-enviar-audio" type="button">Enviar áudio</button>
+    </div>
+    <form id="form-chat" class="chat-compositor">
+      <button id="btn-microfone" class="secundario" type="button" aria-label="Gravar áudio">🎤</button>
+      <label class="oculto" for="chat-entrada">Mensagem</label>
+      <textarea id="chat-entrada" rows="1" maxlength="2000" placeholder="Mensagem…" autocomplete="off"></textarea>
+      <button id="btn-enviar-chat" type="submit">Enviar</button>
+    </form>
   </div>
 
   <div id="toast" role="status"></div>
